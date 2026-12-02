@@ -10,7 +10,7 @@ on:
 
 jobs:
   build:
-    uses: creatorflow-io/shared-workflows/.github/workflows/shared-build.yml@net8
+    uses: PavellisLabs/shared-workflows/.github/workflows/shared-build.yml@net8
     with:
        Stage: alpha
        Target: |
