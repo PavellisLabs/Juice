@@ -19,6 +19,7 @@ using Xunit;
 namespace Juice.Core.Tests
 {
     [TestCaseOrderer(typeof(Juice.XUnit.PriorityOrderer))]
+    [Collection(AppSettingsWriterCollection.Name)]
     public class TenantsConfigurationTests
     {
         private readonly ITestOutputHelper _output;
@@ -74,7 +75,9 @@ namespace Juice.Core.Tests
 
             var singletonService = host.Services.GetRequiredService<MySingletonService>();
 
-            for (var i = 0; i < 10; i++)
+            // The tenant is picked at random for each call: 10 calls see only one of the two about once in 512 runs,
+            // so keep calling (up to 100) until both have been seen.
+            for (var i = 0; i < 100 && (i < 10 || resolvedTenants.Count < 2); i++)
             {
                 await host.Services.TenantInvokeAsync(async (context) =>
                 {
@@ -125,7 +128,9 @@ namespace Juice.Core.Tests
 
             var resolvedTenants = new HashSet<string>();
 
-            for (var i = 0; i < 10; i++)
+            // The tenant is picked at random for each call: 10 calls see only one of the two about once in 512 runs,
+            // so keep calling (up to 100) until both have been seen.
+            for (var i = 0; i < 100 && (i < 10 || resolvedTenants.Count < 2); i++)
             {
                 await host.Services.TenantInvokeAsync(async (context) =>
                 {

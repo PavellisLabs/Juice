@@ -58,7 +58,7 @@ namespace Juice.MediatR.Tests
                 await m.Send(new Request());
             });
 
-            await WaitAsync(shared, n);
+            await WaitAsync(shared, n, behaviors: true);
             shared.CallCount.Should().Be(n);
             shared.BehaviorCount.Should().Be(n);
             _output.WriteLine("Completed {0} requests", n);
@@ -152,7 +152,7 @@ namespace Juice.MediatR.Tests
             });
 
             _output.WriteLine("Published " + n + " messages. Taken " + start.ElapsedMilliseconds + " ms");
-            await WaitAsync(shared, n);
+            await WaitAsync(shared, n, behaviors: true);
 
             long after = GC.GetAllocatedBytesForCurrentThread();
             start.Stop();
@@ -185,7 +185,7 @@ namespace Juice.MediatR.Tests
             }
             _output.WriteLine("Published " + n + " messages. Taken " + start.ElapsedMilliseconds + " ms");
             start.ElapsedMilliseconds.Should().BeLessThan(500); // should be quick as same as parallel publish, fire and forget
-            await WaitAsync(shared, n, 5000);
+            await WaitAsync(shared, n, 5000, behaviors: true);
 
             long after = GC.GetAllocatedBytesForCurrentThread();
             start.Stop();
@@ -195,10 +195,15 @@ namespace Juice.MediatR.Tests
             GC.Collect();
         }
 
-        private async Task WaitAsync(SharedService shared, int count, int ms = 30000)
+        /// <summary>
+        /// Waits until <paramref name="count"/> handlers have run and, with <paramref name="behaviors"/>, as many
+        /// pipeline behaviors have finished: a behavior counts itself after its handler returns, so the last one can
+        /// still be running when the handler count is reached.
+        /// </summary>
+        private async Task WaitAsync(SharedService shared, int count, int ms = 30000, bool behaviors = false)
         {
             var start = Stopwatch.StartNew();
-            while (shared.CallCount < count)
+            while (shared.CallCount < count || (behaviors && shared.BehaviorCount < count))
             {
                 await Task.Delay(10);
                 if (start.ElapsedMilliseconds > ms)
