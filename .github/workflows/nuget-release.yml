@@ -8,7 +8,7 @@ on:
 
 jobs:
     build:
-      uses: creatorflow-io/shared-workflows/.github/workflows/shared-publish.yml@net8
+      uses: PavellisLabs/shared-workflows/.github/workflows/shared-publish.yml@net8
       secrets: inherit
       with:
         PushToNuGet: false
