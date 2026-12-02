@@ -11,6 +11,7 @@ using Xunit;
 
 namespace Juice.Core.Tests
 {
+    [Collection(AppSettingsWriterCollection.Name)]
     public class MutableOptionsTest
     {
         private readonly ITestOutputHelper _output;
