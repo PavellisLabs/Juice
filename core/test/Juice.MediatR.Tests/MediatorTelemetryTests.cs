@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
@@ -210,17 +210,56 @@ namespace Juice.MediatR.Tests
             using var provider = Build();
             TObservingHandler.Seen = "not run";
 
-            // no listener attached
-            (await Send(provider, new TObservingRequest())).Should().Be("done");
-            TObservingHandler.Seen.Should().BeNull("Activity.Current stays null: no span was started");
+            // a meter listener exists but enables no Juice instrument, and no activity listener: nothing observes the mediator
+            using (var idle = new TelemetryRecorder(spans: false, enable: false))
+            {
+                Diagnostics.MediatorTelemetry.IsObserved.Should().BeFalse();
+                (await Send(provider, new TObservingRequest())).Should().Be("done");
+                TObservingHandler.Seen.Should().BeNull("Activity.Current stays null: no span was started");
+                idle.Points("juice.mediator.requests", "TObservingRequest").Should().BeEmpty();
+                idle.Points("juice.mediator.request.duration", "TObservingRequest").Should().BeEmpty();
+            }
 
+            // observed again once a listener enables the instruments: the same handler runs inside the span
             using var recorder = new TelemetryRecorder();
-            recorder.Points("juice.mediator.requests", "TObservingRequest").Should().BeEmpty();
-
-            // and with a listener the same handler runs inside the span
+            Diagnostics.MediatorTelemetry.IsObserved.Should().BeTrue();
             await Send(provider, new TObservingRequest());
             TObservingHandler.Seen.Should().Be("mediator TObservingRequest");
             recorder.Sum("juice.mediator.requests", "TObservingRequest").Should().Be(1);
+        }
+
+        [Fact]
+        public async Task Scanning_the_Juice_MediatR_assembly_without_AddTelemetry_should_not_register_telemetry()
+        {
+            using var recorder = new TelemetryRecorder();
+            var services = new ServiceCollection();
+            services.AddLogging(); // no AddOptions<MediatorTelemetryOptions>(), no AddTelemetry()
+            services.AddMediatR(b => b.RegisterServicesFromAssembly(typeof(IMediator).Assembly, includeNonPublicTypes: true));
+            AddHandlers(services);
+            using var provider = services.BuildServiceProvider();
+
+            services.Should().NotContain(d => d.ImplementationType != null && d.ImplementationType.Namespace == "Juice.MediatR.Diagnostics");
+            (await Send(provider, new TOkRequest())).Should().Be("ok");
+            await Send(provider, new TVoidRequest());
+            await Publish(provider, new TNotification());
+
+            recorder.Points("juice.mediator.requests", "TOkRequest").Should().BeEmpty("telemetry is opt-in");
+            recorder.Points("juice.mediator.requests", "TVoidRequest").Should().BeEmpty();
+            recorder.Points("juice.mediator.requests", "TNotification").Should().BeEmpty();
+            recorder.Spans("TOkRequest").Should().BeEmpty();
+        }
+
+        [Fact]
+        public async Task Nullable_struct_response_holding_a_failed_result_should_be_failed()
+        {
+            using var recorder = new TelemetryRecorder();
+            using var provider = Build();
+
+            (await Send(provider, new TStructRequest(succeeded: false))).Should().NotBeNull();
+            (await Send(provider, new TStructRequest(succeeded: true))).Should().NotBeNull();
+
+            recorder.Sum("juice.mediator.requests", "TStructRequest", "juice.outcome", "failed").Should().Be(1);
+            recorder.Sum("juice.mediator.requests", "TStructRequest", "juice.outcome", "success").Should().Be(1);
         }
 
         // ─── options ───────────────────────────────────────────────────────────
@@ -369,6 +408,7 @@ namespace Juice.MediatR.Tests
             services.AddTransient<INotificationHandler<TThrowingNotification>, TThrowingNotificationHandler>();
             services.AddTransient<IRequestHandler<TNullRequest, IOperationResult?>, TNullHandler>();
             services.AddTransient<IRequestHandler<TObjectRequest, object>, TObjectHandler>();
+            services.AddTransient<IRequestHandler<TStructRequest, TStructResult?>, TStructHandler>();
             services.AddTransient<IRequestHandler<TObservingRequest, string>, TObservingHandler>();
             services.AddTransient<IRequestHandler<TConcurrentRequest, IOperationResult>, TConcurrentHandler>();
             services.AddTransient<IRequestHandler<TConvertedRequest, IOperationResult>, TConvertedHandler>();
@@ -480,6 +520,22 @@ namespace Juice.MediatR.Tests
             => new(request.failed ? OperationResult.Failed("object typed") : "text");
     }
 
+    public readonly struct TStructResult(bool succeeded) : IOperationResult
+    {
+        public string? Message => "<script>secret";
+        public string? StackTrace => null;
+        public bool Succeeded => succeeded;
+        public Juice.Operation.OperationalFailure Failure => Juice.Operation.OperationalFailure.None;
+        public Exception? Exception => null;
+        public void ThrowIfNotSucceeded() { }
+    }
+
+    public record TStructRequest(bool succeeded) : MessageBase, IRequest<TStructResult?>;
+    public class TStructHandler : IRequestHandler<TStructRequest, TStructResult?>
+    {
+        public ValueTask<TStructResult?> Handle(TStructRequest request, CancellationToken cancellationToken) => new(new TStructResult(request.succeeded));
+    }
+
     public record TObservingRequest : MessageBase, IRequest<string>;
     public class TObservingHandler : IRequestHandler<TObservingRequest, string>
     {
@@ -538,15 +594,17 @@ namespace Juice.MediatR.Tests
         private readonly List<TelemetryPoint> _points = new();
         private readonly List<Activity> _spans = new();
         private readonly MeterListener _meters = new();
+        private readonly List<Instrument> _enabled = new();
         private readonly ActivityListener? _activities;
 
-        public TelemetryRecorder(bool spans = true, string prefix = "juice.mediator.")
+        public TelemetryRecorder(bool spans = true, string prefix = "juice.mediator.", bool enable = true)
         {
             _meters.InstrumentPublished = (instrument, listener) =>
             {
-                if (instrument.Meter.Name == "Juice" && instrument.Name.StartsWith(prefix, StringComparison.Ordinal))
+                if (enable && instrument.Meter.Name == "Juice" && instrument.Name.StartsWith(prefix, StringComparison.Ordinal))
                 {
                     listener.EnableMeasurementEvents(instrument);
+                    lock (_enabled) _enabled.Add(instrument);
                 }
             };
             _meters.SetMeasurementEventCallback<long>((i, v, t, _) => Add(i, v, t));
@@ -605,6 +663,8 @@ namespace Juice.MediatR.Tests
 
         public void Dispose()
         {
+            // disable explicitly: on net8 a disposed listener can leave its instruments enabled
+            lock (_enabled) foreach (var i in _enabled) _meters.DisableMeasurementEvents(i);
             _meters.Dispose();
             _activities?.Dispose();
         }

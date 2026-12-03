@@ -147,11 +147,14 @@ namespace Juice.MediatR.Diagnostics
     /// <summary>
     /// Whether a response of type <typeparamref name="T"/> can hold an <see cref="IOperationResult"/>: decided once per type,
     /// so the per-call cost is one type test (and none for sealed non-result types such as <c>string</c> or <c>int</c>).
+    /// A struct response that implements <see cref="IOperationResult"/> (or its <c>Nullable</c>) is boxed once per call for the test.
     /// </summary>
     internal static class ResultShape<T>
     {
-        public static readonly bool MayBeOperationResult =
-            typeof(IOperationResult).IsAssignableFrom(typeof(T))
-            || (!typeof(T).IsValueType && !typeof(T).IsSealed);
+        public static readonly bool MayBeOperationResult = Compute(Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T));
+
+        private static bool Compute(Type type)
+            => typeof(IOperationResult).IsAssignableFrom(type)
+                || (!type.IsValueType && !type.IsSealed);
     }
 }

@@ -1,4 +1,4 @@
-namespace Juice.MediatR
+﻿namespace Juice.MediatR
 {
     /// <summary>
     /// Switches of the mediator telemetry (<c>AddMediatorTelemetry()</c>): a span on the <c>Juice</c> activity source and the

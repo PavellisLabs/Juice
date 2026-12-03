@@ -79,6 +79,8 @@ namespace Microsoft.Extensions.DependencyInjection
             var types = assembly.GetTypes()
                 .Where(t => !t.IsAbstract && !t.IsInterface)
                 .Where(t => t.IsPublic || includeNonPublicTypes)
+                // the telemetry behaviors are opt-in: only AddMediatorTelemetry() registers them, never a scan of this assembly
+                .Where(t => !(t.Assembly == typeof(MediatorBuilder).Assembly && t.Namespace == typeof(MediatorTelemetryBehavior<>).Namespace))
                 .ToList();
 
 

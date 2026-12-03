@@ -13,6 +13,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Juice.MediatR.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Juice.Contracts\Juice.Contracts.csproj" />
     <ProjectReference Include="..\Juice.Measurement\Juice.Measurement.csproj" />
     <ProjectReference Include="..\Juice.Messaging\Juice.Messaging.csproj" />
