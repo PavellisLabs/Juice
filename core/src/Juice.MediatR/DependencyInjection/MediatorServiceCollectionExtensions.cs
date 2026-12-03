@@ -14,6 +14,23 @@ namespace Microsoft.Extensions.DependencyInjection
             buildAction?.Invoke(builder);
             return services;
         }
+
+        /// <summary>
+        /// Records a span (<c>mediator {operation}</c>, source <c>Juice</c>) and the <c>juice.mediator.requests</c>, <c>.errors</c> and
+        /// <c>.request.duration</c> instruments (meter <c>Juice</c>) for every mediator request and notification. Opt-in: <c>AddMediatR()</c>
+        /// does not add it. It needs no OpenTelemetry SDK, and is free while nothing listens. Calling it again, or through
+        /// <c>AddJuiceOpenTelemetry()</c>, registers the behaviors once.
+        /// </summary>
+        public static IServiceCollection AddMediatorTelemetry(this IServiceCollection services,
+            Action<MediatorTelemetryOptions>? configure = default)
+        {
+            services.AddOptions<MediatorTelemetryOptions>();
+            if (configure != null)
+            {
+                services.Configure(configure);
+            }
+            return services;
+        }
     }
 
     public class MediatorBuilder
@@ -22,6 +39,13 @@ namespace Microsoft.Extensions.DependencyInjection
         public MediatorBuilder(IServiceCollection services)
         {
             Services = services ?? throw new ArgumentNullException(nameof(services));
+        }
+
+        /// <inheritdoc cref="MediatorServiceCollectionExtensions.AddMediatorTelemetry"/>
+        public MediatorBuilder AddTelemetry(Action<MediatorTelemetryOptions>? configure = default)
+        {
+            Services.AddMediatorTelemetry(configure);
+            return this;
         }
 
         public MediatorBuilder RegisterServicesFromAssemblyContaining<T>(bool? includeNonPublicTypes = default)
