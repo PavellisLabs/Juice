@@ -97,6 +97,7 @@ namespace Juice.OpenTelemetry.Tests
 
             meter.ForceFlush();
             MetricValues.Sum(metrics, "juice.mediator.requests", "juice.operation", "PingRequest").Should().Be(2);
+            MetricValues.Sum(metrics, "juice.mediator.requests", "juice.outcome", "success").Should().BeGreaterThanOrEqualTo(2);
             MetricValues.Sum(metrics, "juice.mediator.errors", "juice.operation", "PingRequest").Should().Be(0);
             MetricValues.Count(metrics, "juice.mediator.request.duration", "juice.operation", "PingRequest").Should().Be(2);
             metrics.Single(m => m.Name == "juice.mediator.request.duration").Unit.Should().Be("s");
@@ -143,6 +144,131 @@ namespace Juice.OpenTelemetry.Tests
             using var provider = BuildServices();
 
             (await provider.GetRequiredService<IMediator>().Send(new PingRequest("quiet"))).Should().Be("pong:quiet");
+        }
+
+        [Fact]
+        public async Task Legacy_host_should_keep_names_units_and_descriptions_Async()
+        {
+            var metrics = new List<Metric>();
+            using var meter = Meter(metrics);
+            using var provider = BuildServices(); // AddJuiceOpenTelemetry() + AddJuiceInstrumentation() only
+
+            await provider.GetRequiredService<IMediator>().Send(new PingRequest("legacy"));
+            await Assert.ThrowsAsync<InvalidOperationException>(async () => await provider.GetRequiredService<IMediator>().Send(new FailingRequest()));
+
+            meter.ForceFlush();
+            var requests = metrics.Single(m => m.Name == "juice.mediator.requests");
+            requests.Unit.Should().Be("{request}");
+            requests.Description.Should().Be("Mediator requests and notifications handled.");
+            var errors = metrics.Single(m => m.Name == "juice.mediator.errors");
+            errors.Unit.Should().Be("{error}");
+            errors.Description.Should().Be("Mediator requests and notifications that threw.");
+            var duration = metrics.Single(m => m.Name == "juice.mediator.request.duration");
+            duration.Unit.Should().Be("s");
+            duration.Description.Should().Be("Duration of mediator requests and notifications, behaviors included.");
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task AddJuiceOpenTelemetry_and_AddMediatorTelemetry_should_count_once_Async(bool otelFirst)
+        {
+            var metrics = new List<Metric>();
+            var spans = new LockedList<Activity>();
+            using var meter = Meter(metrics);
+            using var tracer = Tracer(spans);
+            var collection = new ServiceCollection();
+            collection.AddLogging();
+            collection.AddMediatR(b => b.RegisterServicesFromAssemblyContaining<MediatorInstrumentationTests>(includeNonPublicTypes: false));
+            if (otelFirst)
+            {
+                collection.AddJuiceOpenTelemetry();
+                collection.AddMediatorTelemetry();
+            }
+            else
+            {
+                collection.AddMediatorTelemetry();
+                collection.AddJuiceOpenTelemetry();
+            }
+            using var provider = collection.BuildServiceProvider();
+
+            using var root = TestSources.Root.StartActivity("test")!;
+            await provider.GetRequiredService<IMediator>().Send(new PingRequest("once"));
+
+            meter.ForceFlush();
+            MetricValues.Sum(metrics, "juice.mediator.requests", "juice.operation", "PingRequest").Should().Be(1);
+            MetricValues.Count(metrics, "juice.mediator.request.duration", "juice.operation", "PingRequest").Should().Be(1);
+            spans.Snapshot().Where(a => a.TraceId == root.TraceId && a.OperationName == "mediator PingRequest").Should().ContainSingle();
+        }
+
+        [Fact]
+        public async Task JuiceOpenTelemetryOptions_should_still_disable_and_filter_Async()
+        {
+            var metrics = new List<Metric>();
+            using var meter = Meter(metrics);
+
+            using (var provider = BuildServices(configure: o => o.Filter = t => t != typeof(PingRequest)))
+            {
+                await provider.GetRequiredService<IMediator>().Send(new PingRequest("filtered"));
+                await provider.GetRequiredService<IMediator>().Send(new VoidRequest());
+            }
+            meter.ForceFlush();
+            MetricValues.Sum(metrics, "juice.mediator.requests", "juice.operation", "PingRequest").Should().Be(0);
+            MetricValues.Sum(metrics, "juice.mediator.requests", "juice.operation", "VoidRequest").Should().Be(1);
+
+            using (var provider = BuildServices(configure: o => o.EnableMediatorInstrumentation = false))
+            {
+                await provider.GetRequiredService<IMediator>().Send(new FailedResultRequest());
+            }
+            meter.ForceFlush();
+            MetricValues.Sum(metrics, "juice.mediator.requests", "juice.operation", "FailedResultRequest").Should().Be(0);
+        }
+
+        [Fact]
+        public async Task Both_option_types_should_combine_with_and_Async()
+        {
+            var metrics = new List<Metric>();
+            using var meter = Meter(metrics);
+            var collection = new ServiceCollection();
+            collection.AddLogging();
+            collection.AddMediatR(b => b.RegisterServicesFromAssemblyContaining<MediatorInstrumentationTests>(includeNonPublicTypes: false));
+            collection.AddMediatorTelemetry(o => o.Filter = t => t != typeof(VoidRequest));
+            collection.AddJuiceOpenTelemetry(o => o.Filter = t => t != typeof(PingRequest));
+            using var provider = collection.BuildServiceProvider();
+            var mediator = provider.GetRequiredService<IMediator>();
+
+            await mediator.Send(new PingRequest("and"));
+            await mediator.Send(new VoidRequest());
+            await mediator.Send(new FailedResultRequest());
+
+            meter.ForceFlush();
+            MetricValues.Sum(metrics, "juice.mediator.requests", "juice.operation", "PingRequest").Should().Be(0, "the OpenTelemetry filter rejects it");
+            MetricValues.Sum(metrics, "juice.mediator.requests", "juice.operation", "VoidRequest").Should().Be(0, "the mediator filter rejects it");
+            MetricValues.Sum(metrics, "juice.mediator.requests", "juice.operation", "FailedResultRequest").Should().Be(1);
+        }
+
+        [Fact]
+        public async Task Failed_result_should_export_outcome_failed_and_error_status_Async()
+        {
+            var spans = new LockedList<Activity>();
+            var metrics = new List<Metric>();
+            using var tracer = Tracer(spans);
+            using var meter = Meter(metrics);
+            using var provider = BuildServices();
+
+            using var root = TestSources.Root.StartActivity("test")!;
+            (await provider.GetRequiredService<IMediator>().Send(new FailedResultRequest())).Succeeded.Should().BeFalse();
+
+            var span = spans.Snapshot().Should().ContainSingle(a => a.TraceId == root.TraceId && a.OperationName == "mediator FailedResultRequest").Subject;
+            span.Status.Should().Be(ActivityStatusCode.Error);
+            span.StatusDescription.Should().Be("Operation result not succeeded");
+            span.GetTagItem("juice.outcome").Should().Be("failed");
+            span.Events.Should().BeEmpty();
+            span.TagObjects.Select(t => t.Value?.ToString() ?? "").Should().NotContain(v => v.Contains("secret-message"));
+
+            meter.ForceFlush();
+            MetricValues.Sum(metrics, "juice.mediator.requests", "juice.outcome", "failed").Should().BeGreaterThanOrEqualTo(1);
+            MetricValues.Sum(metrics, "juice.mediator.errors", "juice.operation", "FailedResultRequest").Should().Be(0);
         }
 
         // ─── helpers ───────────────────────────────────────────────────────────
@@ -195,7 +321,15 @@ namespace Juice.OpenTelemetry.Tests
             => throw new InvalidOperationException("request failed (test)");
     }
 
-    public sealed record SomethingHappened : MessageBase, INotification;
+    public sealed record FailedResultRequest : MessageBase, IRequest<IOperationResult>;
+
+    public sealed class FailedResultHandler : IRequestHandler<FailedResultRequest, IOperationResult>
+    {
+        public ValueTask<IOperationResult> Handle(FailedResultRequest request, CancellationToken cancellationToken)
+            => ValueTask.FromResult(OperationResult.Failed("secret-message"));
+    }
+
+    public sealed record SomethingHappened: MessageBase, INotification;
 
     public sealed class SomethingHappenedHandler : INotificationHandler<SomethingHappened>
     {
