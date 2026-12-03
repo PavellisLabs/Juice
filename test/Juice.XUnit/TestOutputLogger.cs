@@ -22,7 +22,23 @@ namespace Microsoft.Extensions.Logging
 
         public override void WriteLog<TState>(LogEntry<TState> entry, string formattedMessage, IExternalScopeProvider? scopeProvider)
         {
-            _output.WriteLine($"[{entry.LogLevel}] {entry.Category} - {formattedMessage}");
+            Write($"[{entry.LogLevel}] {entry.Category} - {formattedMessage}");
+        }
+
+        private void Write(string format, params object[] args) => Write(string.Format(format, args));
+
+        private void Write(string message)
+        {
+            try
+            {
+                _output.WriteLine(message);
+            }
+            catch (InvalidOperationException)
+            {
+                // "There is no currently active test": something (a host still stopping, a background service)
+                // logged after its test ended. There is no output left to write to, and letting the exception
+                // escape fails the whole test assembly with a catastrophic error.
+            }
         }
         private List<string> _scopes = new();
         // scopes are tracked per provider, not per async flow: concurrent handlers must not interleave updates
@@ -37,7 +53,7 @@ namespace Microsoft.Extensions.Logging
 
         private void StartScope<TState>(string category, TState state)
         {
-            _output.WriteLine(category);
+            Write(category);
             if (state is string scope)
             {
                 var i = _scopes.IndexOf(scope);
@@ -79,9 +95,9 @@ namespace Microsoft.Extensions.Logging
                 {
                     for (var j = i; j < newScopes.Count; j++)
                     {
-                        _output.WriteLine("{0} Begin: {1}", new string('-', (j + 1) * 4), newScopes[j]);
+                        Write("{0} Begin: {1}", new string('-', (j + 1) * 4), newScopes[j]);
                     }
-                    _output.WriteLine("");
+                    Write("");
                     return;
                 }
             }
@@ -89,9 +105,9 @@ namespace Microsoft.Extensions.Logging
             {
                 for (var j = scopes.Count; j < newScopes.Count; j++)
                 {
-                    _output.WriteLine("{0} Begin: {1}", new string('-', (j + 1) * 4), newScopes[j]);
+                    Write("{0} Begin: {1}", new string('-', (j + 1) * 4), newScopes[j]);
                 }
-                _output.WriteLine("");
+                Write("");
             }
         }
 
@@ -105,7 +121,7 @@ namespace Microsoft.Extensions.Logging
 
         private void DisposeScope<TState>(string category, TState state)
         {
-            _output.WriteLine(category);
+            Write(category);
             if (state is string scope)
             {
                 var i = _scopes.IndexOf(scope);
@@ -153,22 +169,22 @@ namespace Microsoft.Extensions.Logging
             {
                 if (i >= newScopes.Count)
                 {
-                    _output.WriteLine("");
+                    Write("");
                     for (var j = scopes.Count - 1; j >= i; j--)
                     {
-                        _output.WriteLine("{0}   End: {1}", new string('-', (j + 1) * 4), scopes[j]);
+                        Write("{0}   End: {1}", new string('-', (j + 1) * 4), scopes[j]);
                     }
-                    _output.WriteLine("");
+                    Write("");
                     break;
                 }
                 if (scopes[i] != newScopes[i])
                 {
-                    _output.WriteLine("");
+                    Write("");
                     for (var j = scopes.Count - 1; j >= i; j--)
                     {
-                        _output.WriteLine("{0}   End: {1}", new string('-', (j + 1) * 4), scopes[j]);
+                        Write("{0}   End: {1}", new string('-', (j + 1) * 4), scopes[j]);
                     }
-                    _output.WriteLine("");
+                    Write("");
                     return;
                 }
             }
