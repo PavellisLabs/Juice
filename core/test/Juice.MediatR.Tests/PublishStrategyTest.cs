@@ -16,12 +16,23 @@ namespace Juice.MediatR.Tests
             public int MostAtOnce;
             public ConcurrentQueue<string> Order { get; } = new();
 
+            /// <summary>
+            /// How long a handler waits for the other one to start. Handlers run in parallel overlap however loaded
+            /// the machine is, instead of only when the second starts within the first's 50 ms.
+            /// </summary>
+            public TimeSpan WaitForPeer { get; set; } = TimeSpan.Zero;
+
             public async Task RunAsync(string name)
             {
                 var now = Interlocked.Increment(ref _running);
                 int seen;
                 while ((seen = Volatile.Read(ref MostAtOnce)) < now && Interlocked.CompareExchange(ref MostAtOnce, now, seen) != seen)
                 {
+                }
+                var until = DateTime.UtcNow + WaitForPeer;
+                while (Volatile.Read(ref _running) < 2 && DateTime.UtcNow < until)
+                {
+                    await Task.Delay(5);
                 }
                 await Task.Delay(50);
                 Order.Enqueue(name);
@@ -68,6 +79,7 @@ namespace Juice.MediatR.Tests
         public async Task Unmarked_notification_handlers_run_in_parallel_by_defaultAsync()
         {
             var (mediator, tracker) = Build(strategy: null);
+            tracker.WaitForPeer = TimeSpan.FromSeconds(10);
             await mediator.Publish(new Unmarked());
             Assert.Equal(2, tracker.MostAtOnce);
         }
