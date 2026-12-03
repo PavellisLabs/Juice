@@ -1,5 +1,6 @@
 ﻿using System.Reflection;
 using Juice.MediatR;
+using Juice.MediatR.Diagnostics;
 using Juice.MediatR.Internal;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -29,6 +30,9 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 services.Configure(configure);
             }
+            services.TryAddEnumerable(ServiceDescriptor.Singleton(typeof(IPipelineBehavior<,>), typeof(MediatorTelemetryBehavior<,>)));
+            services.TryAddEnumerable(ServiceDescriptor.Singleton(typeof(IPipelineBehavior<>), typeof(MediatorTelemetryBehavior<>)));
+            services.TryAddEnumerable(ServiceDescriptor.Singleton(typeof(INotificationPipelineBehavior<>), typeof(MediatorNotificationTelemetryBehavior<>)));
             return services;
         }
     }

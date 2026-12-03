@@ -3,6 +3,8 @@
     /// <summary>
     /// Juice-specific instrumentation switches. Exporters, endpoints and sampling belong to the host's OpenTelemetry
     /// configuration and are not repeated here.
+    /// <para>These switches apply on top of <see cref="Juice.MediatR.MediatorTelemetryOptions"/> (the mediator telemetry itself lives in
+    /// <c>Juice.MediatR</c>): a request is instrumented only when both allow it.</para>
     /// <para>Messaging, outbox and HTTP context instrumentation is part of the Juice core packages: it is collected when
     /// the host adds the Juice source (<c>AddJuiceInstrumentation()</c>) and is not switched here.</para>
     /// </summary>
