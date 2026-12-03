@@ -49,6 +49,8 @@ namespace Juice.OpenTelemetry.Tests
             var handle = await WaitForAsync(spans, traceId, "handle " + nameof(OrderPlacedHandler));
             // the server span stops once the response completes, possibly after the background handler span
             await WaitForAsync(spans, traceId, "Microsoft.AspNetCore.Hosting.HttpRequestIn");
+            // a span is exported when it stops: the consumer span, the handler span's parent, stops just after it
+            await WaitForAsync(spans, traceId, "process " + nameof(OrderPlaced));
             var trace = spans.Snapshot().Where(a => a.TraceId == traceId).ToList();
             _output.WriteLine(string.Join(Environment.NewLine, trace.Select(a => $"{a.Kind,-9} {a.OperationName} {a.SpanId} <- {a.ParentSpanId}")));
 
