@@ -1,3 +1,33 @@
+# Unreleased
+
+## Features
+
+### `Juice.MediatR`
+- **The mediator span and metrics moved into `Juice.MediatR`, and need no OpenTelemetry SDK.** The span `mediator {operation}` (source
+  `Juice`) and the instruments `juice.mediator.requests`, `juice.mediator.errors` and `juice.mediator.request.duration` (meter `Juice`)
+  keep their names, units and descriptions, but a `MeterListener` or an `ActivityListener` on `Juice` now receives them too. They are
+  **opt-in**: `services.AddMediatorTelemetry()` (or `AddMediatR(b => b.AddTelemetry())`), configured by the new
+  `MediatorTelemetryOptions` (`Enabled`, `EnableNotifications`, `Filter`). `AddMediatR()` alone does not turn them on, so a host that
+  already collects `Juice` sees no new series. Calling it again, or together with `AddJuiceOpenTelemetry()`, registers it once. The
+  behavior is free while nothing listens. `Juice.MediatR` now references `Juice.Messaging`, so `Juice.EF` picks that up
+  transitively.
+- **`juice.outcome` on `juice.mediator.requests` and `juice.mediator.request.duration`** is `success`, `failed` or `error`. `error`
+  means the pipeline threw (cancellation included), as `juice.mediator.errors` already counted. `failed` means the response is an
+  `IOperationResult` (or `IOperationResult<T>`) with `Succeeded == false`: the span gets the error status with the fixed text
+  "Operation result not succeeded", and nothing of the result (message, stack trace, exception) is recorded. Void requests and
+  notifications are `success` or `error` only. `juice.mediator.errors` keeps its tags and does not get `juice.outcome`. ⚠️ With
+  `OperationExceptionBehavior` registered (`AddOperationLoggingBehavior()`), a handler exception comes back as a failed result, so it is
+  `failed` and `juice.mediator.errors` does not count it (it never did).
+- **Identified-command metrics on the `Juice` meter (#138):** `juice.mediator.identified_commands.received`, `.duplicated`, `.processed`
+  and `.failed` (`{command}`) and `juice.mediator.identified_commands.duration` (`s`), tagged by `command`. The `MediatorMetrics`
+  methods record on both meters. The old `delivery.metrics` names (`identified_commands_received`, `_duplicated`, `_processed`,
+  `_failed`, `identified_commands_latency_ms`) are obsolete and stay unchanged until a major version.
+
+### `Juice.OpenTelemetry`
+- **Usage is unchanged.** `AddJuiceOpenTelemetry()` now calls `AddMediatorTelemetry()`, and `JuiceOpenTelemetryOptions` combines with
+  `MediatorTelemetryOptions`: a request is instrumented only when both allow it. ⚠️ Upgrade it together with `Juice.MediatR`: an older
+  `Juice.OpenTelemetry` still carries its own mediator behavior and would count each request twice next to the new `Juice.MediatR`.
+
 # v10.15.1 - A failed or retried command no longer loses or leaks its work
 
 ## Features
