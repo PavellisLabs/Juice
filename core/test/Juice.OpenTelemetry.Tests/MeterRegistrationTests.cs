@@ -53,7 +53,7 @@ namespace Juice.OpenTelemetry.Tests
             metrics.Select(m => m.MeterName).Distinct().Should().Contain(JuiceMeters);
             metrics.Select(m => m.Name).Should().Contain(new[]
             {
-                "juice.mediator.requests", "delivery_attempt_total", "identified_commands_received",
+                "juice.mediator.requests", "juice.mediator.identified_commands.received", "delivery_attempt_total", "identified_commands_received",
                 "rabbitmq_channel_error_total", "jetstream_consume_retry_total"
             });
             metrics.Where(m => m.Name == "delivery_attempt_total").Should().ContainSingle();

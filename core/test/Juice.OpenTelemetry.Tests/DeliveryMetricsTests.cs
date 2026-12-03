@@ -82,6 +82,24 @@ namespace Juice.OpenTelemetry.Tests
         }
 
         [Fact]
+        public void Identified_commands_should_also_export_prefixed_names_on_the_juice_meter()
+        {
+            const string command = "DeliveryMetricsTestJuiceCommand";
+            var metrics = new List<Metric>();
+            using var meter = Sdk.CreateMeterProviderBuilder().AddJuiceInstrumentation().AddInMemoryExporter(metrics).Build();
+
+            MediatorMetrics.IncrementIdentifiedCommandReceived(command);
+            MediatorMetrics.RecordIdentifiedCommandLatency(command, TimeSpan.FromMilliseconds(1500));
+
+            meter.ForceFlush();
+            metrics.Should().NotContain(m => m.Name.StartsWith("identified_commands_"), "the old names stay on delivery.metrics");
+            MetricValues.Sum(metrics, "juice.mediator.identified_commands.received", "command", command).Should().Be(1);
+            MetricValues.Count(metrics, "juice.mediator.identified_commands.duration", "command", command).Should().Be(1);
+            metrics.Single(m => m.Name == "juice.mediator.identified_commands.received").Unit.Should().Be("{command}");
+            metrics.Single(m => m.Name == "juice.mediator.identified_commands.duration").Unit.Should().Be("s");
+        }
+
+        [Fact]
         public void AddJuiceDeliveryMetrics_should_collect_every_meter_outside_the_juice_meter()
         {
             var metrics = new List<Metric>();
