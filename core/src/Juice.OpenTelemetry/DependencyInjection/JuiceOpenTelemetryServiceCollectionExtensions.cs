@@ -1,4 +1,4 @@
-using Juice.MediatR;
+﻿using Juice.MediatR;
 using Juice.OpenTelemetry;
 using Juice.OpenTelemetry.Mediator;
 using Microsoft.Extensions.DependencyInjection.Extensions;

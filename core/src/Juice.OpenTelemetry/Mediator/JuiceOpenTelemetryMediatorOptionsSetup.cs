@@ -1,4 +1,4 @@
-using Juice.MediatR;
+﻿using Juice.MediatR;
 using Microsoft.Extensions.Options;
 
 namespace Juice.OpenTelemetry.Mediator
