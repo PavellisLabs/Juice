@@ -1,4 +1,4 @@
-using System.Diagnostics.Metrics;
+﻿using System.Diagnostics.Metrics;
 using Juice.Messaging.Diagnostics;
 using Juice.OpenTelemetry.Resources;
 using Microsoft.Extensions.DependencyInjection;
@@ -30,9 +30,8 @@ namespace Juice.OpenTelemetry.Lifecycle
             Check<LoggerProvider>("logs");
             if (lost.Count > 0)
             {
-                log.LogWarning("The OpenTelemetry resource of {Signals} lacks the Juice instance identity (service.instance.id" +
-                    "{Slot}): SetResourceBuilder replaced the Juice layer. Call it before AddJuiceOpenTelemetry(), or set the values yourself.",
-                    string.Join(", ", lost), JuiceInstance.SlotId is null ? "" : ", juice.instance.slot.id");
+                log.LogWarning("The OpenTelemetry resource lacks the Juice instance identity ({Missing}): SetResourceBuilder discards the " +
+                    "Juice layer in either call order. Use ConfigureResource instead, or set the values yourself.", string.Join("; ", lost));
             }
             return Task.CompletedTask;
 
@@ -40,11 +39,9 @@ namespace Juice.OpenTelemetry.Lifecycle
             {
                 if (sp.GetService<T>() is not { } provider) { return; }
                 var attributes = provider.GetResource().Attributes.Select(a => a.Key).ToHashSet();
-                if (!attributes.Contains("service.instance.id")
-                    || (JuiceInstance.SlotId is not null && !attributes.Contains(JuiceResourceAttributes.InstanceSlotId)))
-                {
-                    lost.Add(signal);
-                }
+                var missing = new[] { "service.instance.id", JuiceInstance.SlotId is null ? null : JuiceResourceAttributes.InstanceSlotId }
+                    .Where(k => k is not null && !attributes.Contains(k));
+                if (missing.Any()) { lost.Add($"{signal}: {string.Join(", ", missing)}"); }
             }
         }
 

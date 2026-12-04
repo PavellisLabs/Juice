@@ -1,4 +1,4 @@
-using System.Diagnostics.Metrics;
+﻿using System.Diagnostics.Metrics;
 using FluentAssertions;
 using Juice.OpenTelemetry.Resources;
 using Microsoft.Extensions.DependencyInjection;
@@ -36,7 +36,7 @@ namespace Juice.OpenTelemetry.Tests
             => provider.GetResource().Attributes.FirstOrDefault(a => a.Key == key).Value?.ToString();
 
         /// <summary>The id each signal's resource carries, after building a host with the call order given.</summary>
-        private static Dictionary<string, string?> Ids(bool juiceFirst, Action<IOpenTelemetryBuilder>? host = null, Capture? capture = null)
+        private static Dictionary<string, string?> Ids(bool juiceFirst, Action<IOpenTelemetryBuilder>? host = null, Capture? capture = null, string key = Id)
         {
             var hb = Host.CreateApplicationBuilder();
             hb.Logging.ClearProviders();
@@ -51,9 +51,9 @@ namespace Juice.OpenTelemetry.Tests
             var sp = app.Services;
             return new()
             {
-                ["trace"] = Attr(sp.GetRequiredService<TracerProvider>(), Id),
-                ["metric"] = Attr(sp.GetRequiredService<MeterProvider>(), Id),
-                ["log"] = Attr(sp.GetRequiredService<LoggerProvider>(), Id),
+                ["trace"] = Attr(sp.GetRequiredService<TracerProvider>(), key),
+                ["metric"] = Attr(sp.GetRequiredService<MeterProvider>(), key),
+                ["log"] = Attr(sp.GetRequiredService<LoggerProvider>(), key),
             };
         }
 
@@ -110,8 +110,8 @@ namespace Juice.OpenTelemetry.Tests
             string[] Keys(string? env) => new JuiceInstanceDetector(values, env).Detect().Attributes.Select(a => a.Key).OrderBy(k => k).ToArray();
 
             Keys("service.instance.id=a, juice.instance.slot.id = b ,").Should().Equal("process.pid");
-            Keys("service%2Einstance%2Eid=a").Should().Equal("juice.instance.slot.id", "process.pid");
-            // keys are case sensitive
+            // keys are matched as written (the SDK does not decode them) and case sensitive
+            Keys("service%2Einstance%2Eid=a").Should().Equal("juice.instance.slot.id", "process.pid", Id);
             Keys("Juice.Instance.Slot.Id=x,SERVICE.INSTANCE.ID=y").Should().Equal("juice.instance.slot.id", "process.pid", Id);
 
             var before = Environment.GetEnvironmentVariable(Env);
@@ -120,12 +120,30 @@ namespace Juice.OpenTelemetry.Tests
             finally { Environment.SetEnvironmentVariable(Env, before); }
         }
 
-        [Fact]
-        public void SetResourceBuilder_after_Juice_logs_one_warning()
+        [Theory, InlineData(true), InlineData(false)]
+        public void SetResourceBuilder_in_either_order_logs_one_warning(bool juiceFirst)
         {
             var capture = new Capture();
-            Ids(juiceFirst: true, o => o.WithTracing(t => t.SetResourceBuilder(ResourceBuilder.CreateEmpty())).WithMetrics(m => m.SetResourceBuilder(ResourceBuilder.CreateEmpty())), capture);
-            capture.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Which.Message.Should().Contain("traces, metrics");
+            Ids(juiceFirst, o => o.WithTracing(t => t.SetResourceBuilder(ResourceBuilder.CreateEmpty())).WithMetrics(m => m.SetResourceBuilder(ResourceBuilder.CreateEmpty())), capture);
+            capture.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Which.Message
+                .Should().Contain("traces: service.instance.id; metrics: service.instance.id");
+        }
+
+        [Theory, InlineData(true), InlineData(false)]
+        public void Slot_reaches_every_signal_and_warning_names_only_the_missing_slot(bool juiceFirst)
+        {
+            var before = JuiceInstance.SlotId;
+            JuiceInstance.SlotId = "M1/A"; // as under IIS
+            try
+            {
+                Ids(juiceFirst, key: JuiceResourceAttributes.InstanceSlotId).Values.Should().OnlyContain(v => v == "M1/A");
+
+                var capture = new Capture();
+                Ids(juiceFirst, o => o.WithTracing(t => t.SetResourceBuilder(ResourceBuilder.CreateDefault().AddService("svc"))), capture);
+                var message = capture.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Subject.Message;
+                message.Should().Contain("traces: juice.instance.slot.id").And.NotContain("service.instance.id");
+            }
+            finally { JuiceInstance.SlotId = before; }
         }
 
         [Fact]
@@ -148,9 +166,8 @@ namespace Juice.OpenTelemetry.Tests
         }
 
         [Fact]
-        public void Two_processes_same_slot_different_ids()
+        public void Instance_id_is_a_Guid_and_pid_is_this_process()
         {
-            // the id is random per process, the pid is this process's
             Guid.TryParseExact(JuiceId, "D", out _).Should().BeTrue();
             JuiceInstance.Values[Id].Should().Be(JuiceId);
             JuiceInstance.Values["process.pid"].Should().Be(Environment.ProcessId);

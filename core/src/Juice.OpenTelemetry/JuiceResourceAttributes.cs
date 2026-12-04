@@ -1,4 +1,4 @@
-namespace Juice.OpenTelemetry
+﻿namespace Juice.OpenTelemetry
 {
     /// <summary>
     /// Names Juice adds to the OpenTelemetry resource and the metric it records when the host stops.

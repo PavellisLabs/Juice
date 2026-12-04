@@ -30,9 +30,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <c>AddService(name, serviceInstanceId: ...)</c>, <c>ConfigureResource</c> or this call comes first, and so do keys named in
         /// <c>OTEL_RESOURCE_ATTRIBUTES</c>. <c>AddService(name)</c> alone keeps the SDK's own instance id. An id set on one signal
         /// only splits the process into two instances: set it for all signals.
-        /// The counter <see cref="JuiceResourceAttributes.StoppingMetric"/> is recorded when the host starts stopping.</para>
-        /// <para>Known gaps: <c>SetResourceBuilder</c> called after this replaces the resource and drops these values (one startup
-        /// warning is logged when the id, or under IIS the slot, is then missing); providers built with
+        /// The counter <see cref="JuiceResourceAttributes.StoppingMetric"/> is recorded when the host starts stopping.
+        /// The counter is static, so several hosts in one process each record it once.</para>
+        /// <para>Known gaps: <c>SetResourceBuilder</c> discards these values <b>in either call order</b>, because Juice's layer runs
+        /// first: use <c>ConfigureResource</c> instead, or set the values yourself (one startup warning is logged when the id, or
+        /// under IIS the slot, is then missing); providers built with
         /// <c>Sdk.Create*ProviderBuilder()</c> instead of the host's services get none of this and no warning.</para>
         /// </summary>
         public static IServiceCollection AddJuiceOpenTelemetry(this IServiceCollection services,
