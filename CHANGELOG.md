@@ -27,6 +27,15 @@
 - **Usage is unchanged.** `AddJuiceOpenTelemetry()` now calls `AddMediatorTelemetry()`, and `JuiceOpenTelemetryOptions` combines with
   `MediatorTelemetryOptions`: a request is instrumented only when both allow it. ⚠️ Upgrade it together with `Juice.MediatR`: an older
   `Juice.OpenTelemetry` still carries its own mediator behavior and would count each request twice next to the new `Juice.MediatR`.
+- **Instance identity, for every host that calls `AddJuiceOpenTelemetry()` (not opt-in).** The resource of the host's tracer, meter and
+  logger providers gains `service.instance.id` (a Guid per process), `process.pid` and, under IIS (`APP_POOL_ID` set),
+  `juice.instance.slot.id` (`<machine>/<pool>`, shared by every process of the pool). Juice is the lowest layer, so whatever the host
+  sets wins in either call order: an explicit `AddService(name, serviceInstanceId: ...)` (the HD hosts keep theirs), `AddService(name)`
+  (the SDK's own id) and keys named in `OTEL_RESOURCE_ATTRIBUTES`. A host that sent no id now sends one, so a backend that derived
+  `host:pid` sees a new instance key. Gaps: `SetResourceBuilder` after `AddJuiceOpenTelemetry()` drops the values and logs one startup
+  warning; providers built with `Sdk.Create*ProviderBuilder()` get none. The new counter `juice.instance.stopping` (meter `Juice`) is
+  recorded once when the host starts stopping and is exported when the meter provider shuts down on host dispose (needs
+  `AddJuiceInstrumentation()` and a push exporter). `Juice.OpenTelemetry` now references `Microsoft.Extensions.Hosting.Abstractions`.
 
 # v10.15.1 - A failed or retried command no longer loses or leaks its work
 
