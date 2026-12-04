@@ -1,4 +1,4 @@
-using OpenTelemetry.Resources;
+﻿using OpenTelemetry.Resources;
 
 namespace Juice.OpenTelemetry.Resources
 {
@@ -14,7 +14,7 @@ namespace Juice.OpenTelemetry.Resources
             foreach (var pair in (otelResourceAttributes ?? "").Split(','))
             {
                 var eq = pair.IndexOf('=');
-                if (eq > 0) { result.Remove(Uri.UnescapeDataString(pair[..eq].Trim())); }
+                if (eq > 0) { result.Remove(pair[..eq].Trim()); }
             }
             return new Resource(result);
         }
