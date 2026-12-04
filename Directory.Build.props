@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup Label="Product Infomation">
-    <Company>Creatorflow.io</Company>
+    <Company>Pavellis Labs</Company>
     <Product>Juice core</Product>
     <Copyright>© $(Company)</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -9,7 +9,7 @@
     <Description>$(Product) - Media Managment System.</Description>
     <PackageTags>$(PackageTags); $(Company); $(Product); Media Management</PackageTags>
     <PackageIconUrl>https://avatars.githubusercontent.com/u/107674950</PackageIconUrl>
-    <RepositoryUrl>https://github.com/creatorflow-io/Juice</RepositoryUrl>
+    <RepositoryUrl>https://github.com/PavellisLabs/Juice</RepositoryUrl>
 
     <VersionPrefix>10.16.0</VersionPrefix>
     <VersionSuffix>local.$([System.DateTime]::Now.ToString(`yyyyMMdd`)).1</VersionSuffix>
