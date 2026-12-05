@@ -287,6 +287,9 @@ namespace Juice.Messaging.Diagnostics
             public const string DispatchResult = "juice.dispatch.result";
             public const string DeliveryOutcome = "juice.delivery.outcome";
             public const string RetryCount = "juice.delivery.retry_count";
+            /// <summary>Bounded: the configured worker names only.</summary>
+            public const string Worker = "juice.worker";
+            public const string DeadLettered = "juice.delivery.dead_lettered";
             public const string CorrelationId = "juice.correlation_id";
             public const string CausationId = "juice.causation_id";
             public const string ExecutionId = "juice.execution_id";

@@ -1,4 +1,5 @@
 ﻿using Juice.EventBus.Publishing;
+using Juice.Messaging.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -59,7 +60,15 @@ namespace Juice.Messaging.Outbox.Delivery.Processing
             var processor = scope.ServiceProvider.GetRequiredService<DeliveryProcessor<TContext>>();
             processor.Configure(publisher, Policy);
 
-            OutboxDelivery[] deliveries = [.. await intent.RetrieveDeliveriesAsync(Publisher, Policy, cancellationToken)];
+            var name = $"{typeof(TContext).Name}/{Publisher}/{Intent}";
+            // only the fetch: a delivery without a trace context must not start under the poll's activity
+            var deliveries = await Polling.PollAsync(name,
+                async ct => (await intent.RetrieveDeliveriesAsync(Publisher, Policy, ct)).ToArray(),
+                d => d.Length > 0, cancellationToken);
+            if (deliveries.Length > 0)
+            {
+                MessagingMetrics.RecordOutboxLag(name, DateTimeOffset.UtcNow - deliveries.Min(d => d.CreationTime));
+            }
             _logger.LogDebug("Retrieved {Count} deliveries for Publisher: {Publisher}, Intent: {Intent}",
                 deliveries.Length, Publisher, Intent);
             if (deliveries.Length == 0)

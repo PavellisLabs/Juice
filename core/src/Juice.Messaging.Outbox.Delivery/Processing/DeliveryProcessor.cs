@@ -215,7 +215,8 @@ namespace Juice.Messaging.Outbox.Delivery.Processing
             DeliveryMetrics.IncrementDeliveryFailure(delivery.PublisherKey, "Abandoned");
             activity?.SetTag(MessagingActivity.Tags.DeliveryOutcome, "abandoned");
             activity?.SetStatus(ActivityStatusCode.Error, "Abandoned");
-            MessagingMetrics.RecordOutboxError(delivery.PublisherKey, delivery.OutboxEvent?.EventTypeName, "Abandoned");
+            activity?.AddEvent(new ActivityEvent(MessagingActivity.Tags.DeadLettered));
+            MessagingMetrics.RecordOutboxError(delivery.PublisherKey, delivery.OutboxEvent?.EventTypeName, "Abandoned", deadLettered: true);
         }
 
         /// <summary>
@@ -269,7 +270,14 @@ namespace Juice.Messaging.Outbox.Delivery.Processing
             {
                 activity?.SetTag(MessagingActivity.Tags.DeliveryOutcome, "failed");
                 MessagingActivity.SetError(activity, ex);
-                MessagingMetrics.RecordOutboxError(delivery.PublisherKey, delivery.OutboxEvent?.EventTypeName, ex.GetType().FullName ?? ex.GetType().Name);
+                // the same rule as HandleDeliveryFailureAsync: no retry left
+                var deadLettered = _deliveryPolicy.GetNextAttempt(retryCount + 1) is null;
+                if (deadLettered)
+                {
+                    activity?.AddEvent(new ActivityEvent(MessagingActivity.Tags.DeadLettered));
+                }
+                MessagingMetrics.RecordOutboxError(delivery.PublisherKey, delivery.OutboxEvent?.EventTypeName,
+                    ex.GetType().FullName ?? ex.GetType().Name, deadLettered);
                 DeliveryMetrics.IncrementDeliveryFailure(delivery.PublisherKey, ex.GetType().Name);
                 _logger.LogError(ex, "Failed to publish delivery {DeliveryId}: {Message}", delivery.DeliveryId, ex.Message);
                 return new DeliveryFailure(delivery, retryCount, ex);
