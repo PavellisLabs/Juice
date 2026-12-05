@@ -29,6 +29,15 @@ namespace Juice.Messaging.Diagnostics
         private static readonly Counter<long> _outboxErrors = JuiceMeter.Meter.CreateCounter<long>(
             "juice.outbox.errors", unit: "{error}", description: "Outbox delivery attempts that failed or were abandoned.");
 
+        private static readonly Counter<long> _pollCycles = JuiceMeter.Meter.CreateCounter<long>(
+            "juice.messaging.poll.cycles", unit: "{cycle}", description: "Polls of a worker, by result: empty, work or error.");
+
+        private static readonly Histogram<double> _pollDuration = JuiceMeter.Meter.CreateHistogram<double>(
+            "juice.messaging.poll.duration", unit: "s", description: "Duration of the fetch of one poll.");
+
+        private static readonly Histogram<double> _outboxLag = JuiceMeter.Meter.CreateHistogram<double>(
+            "juice.outbox.lag", unit: "s", description: "Age of the oldest delivery of a batch, on polls that found work.");
+
         /// <summary>
         /// Timestamp to pass to the duration-recording methods.
         /// </summary>
@@ -87,10 +96,43 @@ namespace Juice.Messaging.Diagnostics
                 new KeyValuePair<string, object?>(MessagingActivity.Tags.MessageType, messageType));
 
         public static void RecordOutboxError(string publisherKey, string? messageType, string errorType)
-            => _outboxErrors.Add(1,
-                new KeyValuePair<string, object?>(MessagingActivity.Tags.Publisher, publisherKey),
-                new KeyValuePair<string, object?>(MessagingActivity.Tags.MessageType, messageType),
-                new KeyValuePair<string, object?>("error.type", errorType));
+            => RecordOutboxError(publisherKey, messageType, errorType, deadLettered: false);
+
+        /// <summary>
+        /// A failed attempt. When it was the last one (<paramref name="deadLettered"/>) the delivery stays failed, and
+        /// only then does the error carry <see cref="MessagingActivity.Tags.DeadLettered"/>.
+        /// </summary>
+        public static void RecordOutboxError(string publisherKey, string? messageType, string errorType, bool deadLettered)
+        {
+            var tags = new TagList
+            {
+                { MessagingActivity.Tags.Publisher, publisherKey },
+                { MessagingActivity.Tags.MessageType, messageType },
+                { "error.type", errorType }
+            };
+            if (deadLettered)
+            {
+                tags.Add(MessagingActivity.Tags.DeadLettered, true);
+            }
+            _outboxErrors.Add(1, tags);
+        }
+
+        /// <summary>
+        /// How long the oldest delivery of a batch has waited since its creation (retry backoff included).
+        /// </summary>
+        public static void RecordOutboxLag(string worker, TimeSpan age)
+            => _outboxLag.Record(Math.Max(age.TotalSeconds, 0), new KeyValuePair<string, object?>(MessagingActivity.Tags.Worker, worker));
+
+        internal static void RecordPoll(string worker, string result, Exception? exception, long startTimestamp)
+        {
+            var tags = new TagList { { MessagingActivity.Tags.Worker, worker }, { "result", result } };
+            if (exception != null)
+            {
+                tags.Add("error.type", exception.GetType().FullName);
+            }
+            _pollCycles.Add(1, tags);
+            _pollDuration.Record(GetElapsedSeconds(startTimestamp), tags);
+        }
 
         private static double GetElapsedSeconds(long startTimestamp)
             => (Stopwatch.GetTimestamp() - startTimestamp) / (double)Stopwatch.Frequency;

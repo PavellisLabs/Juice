@@ -12,12 +12,19 @@ namespace Microsoft.Extensions.DependencyInjection
         /// </summary>
         public static IServiceCollection AddExecutionTimeMeasurement(this IServiceCollection services,
             bool enabled = true)
+            => services.AddExecutionTimeMeasurement(enabled, rootSpans: true);
+
+        /// <summary>
+        /// As <see cref="AddExecutionTimeMeasurement(IServiceCollection, bool)"/>. With <paramref name="rootSpans"/> false the
+        /// tracker starts a span only inside an activity such as a request, never a root trace.
+        /// </summary>
+        public static IServiceCollection AddExecutionTimeMeasurement(this IServiceCollection services,
+            bool enabled, bool rootSpans)
         {
-            if (!enabled)
+            if (enabled)
             {
-                return services;
+                services.TryAddScoped<ITimeTracker>(_ => new TimeTracker(rootSpans));
             }
-            services.TryAddScoped<ITimeTracker, TimeTracker>();
             return services;
         }
 

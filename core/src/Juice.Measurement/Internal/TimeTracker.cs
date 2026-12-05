@@ -8,6 +8,7 @@ namespace Juice.Measurement.Internal
     /// </summary>
 	public class TimeTracker : ITimeTracker
     {
+        private readonly bool _rootSpans;
         private readonly ExecutionScope _rootScope = new("root", "", default);
         // The open scope of each async flow: parallel branches of a request (Task.WhenAll) nest their own scopes
         // instead of closing each other's, as Activity.Current does for spans.
@@ -17,6 +18,12 @@ namespace Juice.Measurement.Internal
         /// Execution records. Lock on the list to read it while scopes may still be running.
         /// </summary>
         public List<ITrackRecord> Records { get; } = new();
+
+        public TimeTracker() : this(rootSpans: true) { }
+
+        /// <param name="rootSpans">False: a scope is a span only inside an activity (a request), so background work
+        /// does not start one root trace per scope.</param>
+        public TimeTracker(bool rootSpans) => _rootSpans = rootSpans;
 
         public ICollection<ScopeRecord> GetScopes()
         {
@@ -41,7 +48,7 @@ namespace Juice.Measurement.Internal
         public IDisposable BeginScope(string name, string? scopeId = default)
         {
             var parent = _currentScope.Value;
-            var activity = TimeTrackerActivitySource.Source.StartActivity(name);
+            var activity = _rootSpans || Activity.Current != null ? TimeTrackerActivitySource.Source.StartActivity(name) : null;
             if (scopeId != null)
             {
                 activity?.SetTag(TimeTrackerActivitySource.ScopeIdTag, scopeId);
