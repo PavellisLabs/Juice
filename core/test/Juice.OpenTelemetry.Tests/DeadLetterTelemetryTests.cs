@@ -112,12 +112,26 @@ namespace Juice.OpenTelemetry.Tests
             using var meter = Sdk.CreateMeterProviderBuilder().AddJuiceInstrumentation().AddInMemoryExporter(metrics).Build();
             using var rig = new WorkerRig(Policy(4));
             rig.Repository.ReclaimFailure = new InvalidOperationException("db down");
-            rig.Intent.Next = [WorkerRig.Delivery(DeliveryState.InProgress, storedRetries)];
+            var trace = ActivityTraceId.CreateRandom();
+            var messageSpan = ActivitySpanId.CreateRandom();
+            rig.Intent.Next = [WorkerRig.Delivery(DeliveryState.InProgress, storedRetries, $"00-{trace}-{messageSpan}-01")];
 
             await rig.Worker.ExecuteAsync(TestContext.Current.CancellationToken);
 
             meter.ForceFlush();
             DeadLetteredErrors(metrics).Should().Be(deadLettered ? 1 : 0);
+            var delivers = spans.Snapshot().Where(a => a.OperationName == "deliver fake").ToList();
+            if (deadLettered)
+            {
+                // no attempt ran: the event gets a span of its own, in the trace of its message
+                var deliver = delivers.Should().ContainSingle().Subject;
+                deliver.TraceId.Should().Be(trace, "the deliver span joins the trace of its own message");
+                deliver.ParentSpanId.Should().Be(messageSpan);
+            }
+            else
+            {
+                delivers.Should().BeEmpty();
+            }
             spans.Snapshot().Any(a => a.Events.Any(e => e.Name == Event)).Should().Be(deadLettered);
         }
         [Fact]

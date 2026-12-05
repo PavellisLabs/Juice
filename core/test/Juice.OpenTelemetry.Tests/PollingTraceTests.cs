@@ -1,6 +1,10 @@
+using System.Data.Common;
 using System.Diagnostics;
 using FluentAssertions;
+using Juice.EF;
 using Juice.EventBus.Publishing;
+using Juice.Messaging.Idempotency.EF;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Juice.Messaging;
 using Juice.Messaging.Diagnostics;
 using Juice.Messaging.Outbox;
@@ -47,7 +51,77 @@ namespace Juice.OpenTelemetry.Tests
             rig.Spans.Snapshot().Should().BeEmpty();
             var metrics = rig.Flush();
             rig.Cycles("empty").Should().Be(1);
-            Points.Of(metrics, "juice.messaging.poll.duration").Where(p => p.Tags["juice.worker"] as string == rig.Worker).Sum(p => p.Count).Should().Be(1);
+            Points.Of(metrics, "juice.messaging.poll.duration")
+                .Where(p => p.Tags["juice.worker"] as string == rig.Worker && p.Tags["result"] as string == "empty")
+                .Sum(p => p.Count).Should().Be(1);
+        }
+
+        [Fact]
+        public async Task Idle_idempotency_purge_records_no_span_and_one_empty_cycle_Async()
+        {
+            using var rig = NewRig();
+            await using var provider = new ServiceCollection()
+                .AddScoped(_ => new IdempotencyContext(new DbOptions<IdempotencyContext>(),
+                    new DbContextOptionsBuilder<IdempotencyContext>()
+                        .UseSqlServer("Server=unused;Database=unused")
+                        .AddInterceptors(new NoDatabase())
+                        .Options))
+                .BuildServiceProvider();
+            var purge = new IdempotencyPurgeHostedService(provider.GetRequiredService<IServiceScopeFactory>(),
+                NullLogger<IdempotencyPurgeHostedService>.Instance);
+
+            var (recovered, purged) = await purge.RunOnceAsync(TestContext.Current.CancellationToken);
+
+            (recovered, purged).Should().Be((0, 0));
+            rig.Spans.Snapshot().Should().BeEmpty("the purge queries are dropped with the idle poll");
+            NoDatabase.Queries.Should().BeGreaterThan(0, "the probe saw the purge queries");
+            var worker = IdempotencyPurgeHostedService.PollWorker;
+            var cycles = Points.Of(rig.Flush(), "juice.messaging.poll.cycles").Where(p => p.Tags["juice.worker"] as string == worker).ToList();
+            cycles.Should().ContainSingle().Which.Tags["result"].Should().Be("empty");
+            cycles.Single().Count.Should().Be(1);
+        }
+
+        [Fact]
+        public async Task Cancelled_idempotency_purge_stays_quiet_Async()
+        {
+            using var rig = NewRig();
+            await using var provider = new ServiceCollection()
+                .AddScoped(_ => new IdempotencyContext(new DbOptions<IdempotencyContext>(),
+                    new DbContextOptionsBuilder<IdempotencyContext>()
+                        .UseSqlServer("Server=unused;Database=unused")
+                        .AddInterceptors(new NoDatabase())
+                        .Options))
+                .BuildServiceProvider();
+            var purge = new IdempotencyPurgeHostedService(provider.GetRequiredService<IServiceScopeFactory>(),
+                NullLogger<IdempotencyPurgeHostedService>.Instance);
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => purge.RunOnceAsync(cts.Token));
+
+            rig.Spans.Snapshot().Should().BeEmpty();
+            Points.Of(rig.Flush(), "juice.messaging.poll.cycles")
+                .Where(p => p.Tags["juice.worker"] as string == IdempotencyPurgeHostedService.PollWorker).Should().BeEmpty();
+        }
+
+        /// <summary>Answers every command with 0 rows, without a database, and records a database span for each, as an instrumented one would.</summary>
+        private sealed class NoDatabase : DbCommandInterceptor, IDbConnectionInterceptor
+        {
+            ValueTask<InterceptionResult> IDbConnectionInterceptor.ConnectionOpeningAsync(DbConnection connection,
+                ConnectionEventData eventData, InterceptionResult result, CancellationToken cancellationToken)
+                => new(InterceptionResult.Suppress());
+
+            private static int _queries;
+            public static int Queries => Volatile.Read(ref _queries);
+
+            public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
+                CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                Interlocked.Increment(ref _queries);
+                using var db = Db.StartActivity("UPDATE idempotency", ActivityKind.Client);
+                return new(InterceptionResult<int>.SuppressWithResult(0));
+            }
         }
 
         [Fact]
