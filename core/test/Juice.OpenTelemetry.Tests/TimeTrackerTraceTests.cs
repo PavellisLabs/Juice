@@ -93,7 +93,7 @@ namespace Juice.OpenTelemetry.Tests
                 {
                 }
                 return Task.FromResult(0);
-            }, n => n > 0, default);
+            }, n => n > 0, TestContext.Current.CancellationToken);
 
             spans.Snapshot().Should().BeEmpty();
         }

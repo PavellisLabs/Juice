@@ -42,12 +42,12 @@ namespace Juice.OpenTelemetry.Tests
         {
             using var rig = NewRig();
 
-            await Polling.PollAsync("w", FetchWithDbSpanAsync, n => n > 0, default);
+            await Polling.PollAsync(rig.Worker, FetchWithDbSpanAsync, n => n > 0, TestContext.Current.CancellationToken);
 
             rig.Spans.Snapshot().Should().BeEmpty();
             var metrics = rig.Flush();
-            MetricValues.Sum(metrics, "juice.messaging.poll.cycles", "result", "empty").Should().Be(1);
-            MetricValues.Count(metrics, "juice.messaging.poll.duration", "result", "empty").Should().Be(1);
+            rig.Cycles("empty").Should().Be(1);
+            Points.Of(metrics, "juice.messaging.poll.duration").Where(p => p.Tags["juice.worker"] as string == rig.Worker).Sum(p => p.Count).Should().Be(1);
         }
 
         [Fact]
@@ -57,11 +57,11 @@ namespace Juice.OpenTelemetry.Tests
 
             for (var i = 0; i < 1000; i++)
             {
-                await Polling.PollAsync("w", FetchWithDbSpanAsync, n => n > 0, default);
+                await Polling.PollAsync(rig.Worker, FetchWithDbSpanAsync, n => n > 0, TestContext.Current.CancellationToken);
             }
 
             rig.Spans.Snapshot().Should().BeEmpty();
-            MetricValues.Sum(rig.Flush(), "juice.messaging.poll.cycles", "juice.worker", "w").Should().Be(1000);
+            MetricValues.Sum(rig.Flush(), "juice.messaging.poll.cycles", "juice.worker", rig.Worker).Should().Be(1000);
         }
 
         [Fact]
@@ -71,37 +71,40 @@ namespace Juice.OpenTelemetry.Tests
             var boom = new InvalidOperationException("boom");
             var fetchStart = DateTime.MinValue;
 
-            var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => Polling.PollAsync<int>("w", async ct =>
+            var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => Polling.PollAsync<int>(rig.Worker, async ct =>
             {
                 fetchStart = DateTime.UtcNow;
                 await FetchWithDbSpanAsync(ct);
                 throw boom;
-            }, n => n > 0, default));
+            }, n => n > 0, TestContext.Current.CancellationToken));
 
             thrown.Should().BeSameAs(boom);
             var span = rig.Spans.Snapshot().Should().ContainSingle("the fetch's DB span is dropped").Subject;
-            span.OperationName.Should().Be("poll w");
+            span.OperationName.Should().Be("poll " + rig.Worker);
             span.Status.Should().Be(ActivityStatusCode.Error);
             span.Events.Should().Contain(e => e.Name == "exception");
-            span.GetTagItem("juice.worker").Should().Be("w");
+            span.GetTagItem("juice.worker").Should().Be(rig.Worker);
             span.StartTimeUtc.Should().BeOnOrBefore(fetchStart);
             var metrics = rig.Flush();
-            MetricValues.Sum(metrics, "juice.messaging.poll.cycles", "result", "error").Should().Be(1);
+            rig.Cycles("error").Should().Be(1);
             MetricValues.Sum(metrics, "juice.messaging.poll.cycles", "error.type", typeof(InvalidOperationException).FullName!).Should().Be(1);
         }
 
-        [Fact]
-        public async Task Cancelled_poll_records_nothing_Async()
+        [Theory]
+        [InlineData(typeof(OperationCanceledException))]
+        [InlineData(typeof(InvalidOperationException))]
+        public async Task Cancelled_poll_records_nothing_Async(Type thrown)
         {
             using var rig = NewRig();
             using var cts = new CancellationTokenSource();
             cts.Cancel();
 
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Polling.PollAsync<int>("w",
-                async ct => { await Task.Yield(); ct.ThrowIfCancellationRequested(); return 0; }, n => n > 0, cts.Token));
+            // SqlClient may throw another exception type when the token is cancelled
+            await Assert.ThrowsAnyAsync<Exception>(() => Polling.PollAsync<int>(rig.Worker,
+                async ct => { await Task.Yield(); throw (Exception)Activator.CreateInstance(thrown)!; }, n => n > 0, cts.Token));
 
             rig.Spans.Snapshot().Should().BeEmpty();
-            rig.Flush().Where(m => m.Name == "juice.messaging.poll.cycles").Should().BeEmpty();
+            rig.Cycles().Should().Be(0);
         }
 
         [Fact]
@@ -111,7 +114,7 @@ namespace Juice.OpenTelemetry.Tests
             using var request = TestSources.Root.StartActivity("request")!;
             Activity? during = null;
 
-            await Polling.PollAsync("w", async ct => { during = Activity.Current; return await FetchWithDbSpanAsync(ct); }, n => n > 0, default);
+            await Polling.PollAsync(rig.Worker, async ct => { during = Activity.Current; return await FetchWithDbSpanAsync(ct); }, n => n > 0, TestContext.Current.CancellationToken);
 
             during.Should().BeSameAs(request, "no carrier is started inside an activity");
             var db = rig.Spans.Snapshot().Should().ContainSingle(a => a.OperationName == "SELECT outbox").Subject;
@@ -124,20 +127,20 @@ namespace Juice.OpenTelemetry.Tests
             using var rig = NewRig();
             var before = Activity.Current;
 
-            var failing = Polling.PollAsync<int>("failing", async ct =>
+            var failing = Polling.PollAsync<int>(rig.Worker + "-failing", async ct =>
             {
                 await FetchWithDbSpanAsync(ct);
                 throw new InvalidOperationException("boom");
-            }, n => n > 0, default);
+            }, n => n > 0, TestContext.Current.CancellationToken);
             Activity.Current.Should().BeSameAs(before);
-            var idle = Polling.PollAsync("idle", FetchWithDbSpanAsync, n => n > 0, default);
+            var idle = Polling.PollAsync(rig.Worker + "-idle", FetchWithDbSpanAsync, n => n > 0, TestContext.Current.CancellationToken);
             Activity.Current.Should().BeSameAs(before);
 
             await idle;
             await Assert.ThrowsAsync<InvalidOperationException>(() => failing);
 
             Activity.Current.Should().BeSameAs(before);
-            rig.Spans.Snapshot().Should().ContainSingle().Which.OperationName.Should().Be("poll failing");
+            rig.Spans.Snapshot().Should().ContainSingle().Which.OperationName.Should().Be("poll " + rig.Worker + "-failing");
         }
 
         [Fact]
@@ -145,7 +148,7 @@ namespace Juice.OpenTelemetry.Tests
         {
             using var rig = NewRig(new AlwaysOnSampler());
 
-            await Polling.PollAsync("w", FetchWithDbSpanAsync, n => n > 0, default);
+            await Polling.PollAsync(rig.Worker, FetchWithDbSpanAsync, n => n > 0, TestContext.Current.CancellationToken);
 
             var db = rig.Spans.Snapshot().Should().ContainSingle().Subject;
             db.ParentSpanId.Should().NotBe(default(ActivitySpanId), "the carrier is its parent");
@@ -160,7 +163,7 @@ namespace Juice.OpenTelemetry.Tests
             worker.Intent.Next = traces.Select(t => WorkerRig.Delivery(DeliveryState.NotPublished, 0,
                 $"00-{t}-{ActivitySpanId.CreateRandom()}-01")).ToArray();
 
-            (await worker.Worker.ExecuteAsync(default)).Should().BeFalse();
+            (await worker.Worker.ExecuteAsync(TestContext.Current.CancellationToken)).Should().BeFalse();
 
             var delivers = rig.Spans.Snapshot().Where(a => a.OperationName == "deliver fake").ToList();
             delivers.Select(a => a.TraceId).Should().BeEquivalentTo(traces);
@@ -176,7 +179,7 @@ namespace Juice.OpenTelemetry.Tests
             using var worker = new WorkerRig(DeliveryPolicy.Default);
             worker.Intent.Next = [WorkerRig.Delivery(DeliveryState.NotPublished, 0)];
 
-            await worker.Worker.ExecuteAsync(default);
+            await worker.Worker.ExecuteAsync(TestContext.Current.CancellationToken);
 
             var deliver = rig.Spans.Snapshot().Should().ContainSingle(a => a.OperationName == "deliver fake").Subject;
             deliver.ParentSpanId.Should().Be(default(ActivitySpanId));
@@ -192,9 +195,9 @@ namespace Juice.OpenTelemetry.Tests
                 WorkerRig.Delivery(DeliveryState.NotPublished, 0, created: DateTimeOffset.UtcNow.AddSeconds(-10)),
                 WorkerRig.Delivery(DeliveryState.NotPublished, 0, created: DateTimeOffset.UtcNow.AddSeconds(-60)),
             ];
-            await worker.Worker.ExecuteAsync(default);
+            await worker.Worker.ExecuteAsync(TestContext.Current.CancellationToken);
             worker.Intent.Next = [WorkerRig.Delivery(DeliveryState.NotPublished, 0, created: DateTimeOffset.UtcNow.AddHours(1))];
-            await worker.Worker.ExecuteAsync(default);
+            await worker.Worker.ExecuteAsync(TestContext.Current.CancellationToken);
 
             var lag = Points.Of(rig.Flush(), "juice.outbox.lag").Should().ContainSingle().Subject;
             lag.Count.Should().Be(2);
@@ -208,7 +211,7 @@ namespace Juice.OpenTelemetry.Tests
             using var worker = new WorkerRig(DeliveryPolicy.Default, "Rabbit.Main/x", "send-pending");
             worker.Intent.Next = [WorkerRig.Delivery(DeliveryState.NotPublished, 0)];
 
-            await worker.Worker.ExecuteAsync(default);
+            await worker.Worker.ExecuteAsync(TestContext.Current.CancellationToken);
 
             var metrics = rig.Flush();
             MetricValues.Sum(metrics, "juice.messaging.poll.cycles", "juice.worker", "Context/Rabbit.Main/x/send-pending").Should().Be(1);
@@ -228,7 +231,7 @@ namespace Juice.OpenTelemetry.Tests
             var boom = new TimeoutException("db down");
             worker.Intent.Throw = boom;
 
-            var thrown = await Assert.ThrowsAsync<TimeoutException>(() => worker.Worker.ExecuteAsync(default));
+            var thrown = await Assert.ThrowsAsync<TimeoutException>(() => worker.Worker.ExecuteAsync(TestContext.Current.CancellationToken));
 
             thrown.Should().BeSameAs(boom);
             rig.Spans.Snapshot().Should().ContainSingle().Which.OperationName.Should().Be("poll " + WorkerRig.Name);
@@ -298,7 +301,7 @@ namespace Juice.OpenTelemetry.Tests
                 {
                     using var scope = host.Services.CreateScope();
                     await scope.ServiceProvider.GetRequiredService<IMessageService<OrdersOutboxContext>>()
-                        .PublishAsync(new TracedOrderPlaced { OrderNumber = "A-1" }, default);
+                        .PublishAsync(new TracedOrderPlaced { OrderNumber = "A-1" }, TestContext.Current.CancellationToken);
                     await sent.Task.WaitAsync(TimeSpan.FromSeconds(10));
                     spans.Snapshot().Should().Contain(a => a.OperationName == "deliver " + publisher && a.TraceId == request.TraceId);
                 }
@@ -332,8 +335,18 @@ namespace Juice.OpenTelemetry.Tests
                 _meter = Sdk.CreateMeterProviderBuilder().AddJuiceInstrumentation().AddInMemoryExporter(_metrics).Build()!;
             }
 
+            /// <summary>A name of its own, so the assertions ignore whatever else records on the shared Juice meter.</summary>
+            public string Worker { get; } = "w-" + Guid.NewGuid().ToString("N");
+
+            /// <summary>Polls of <see cref="Worker"/> with this result (any when null).</summary>
+            public long Cycles(string? result = null)
+                => Points.Of(Flush(), "juice.messaging.poll.cycles")
+                    .Where(p => p.Tags["juice.worker"] as string == Worker && (result == null || p.Tags["result"] as string == result))
+                    .Sum(p => p.Count);
+
             public List<Metric> Flush()
             {
+                _metrics.Clear();
                 _meter.ForceFlush();
                 return _metrics;
             }
@@ -380,12 +393,14 @@ namespace Juice.OpenTelemetry.Tests
                 => Throw != null ? Task.FromException<IEnumerable<OutboxDelivery>>(Throw) : Task.FromResult<IEnumerable<OutboxDelivery>>(Next);
         }
 
-        private sealed class FakeRepository : IOutboxRepository<Context>
+        public sealed class FakeRepository : IOutboxRepository<Context>
         {
             public ValueTask SaveEventsAsync(OutboxEvent[] @event, CancellationToken cancellationToken = default) => default;
             public ValueTask MarkAsPublishedAsync(Guid deliveryId, CancellationToken cancellationToken = default) => default;
             public ValueTask<int> MarkAsInProgressAsync(Guid deliveryId, CancellationToken cancellationToken = default) => new(1);
-            public ValueTask<int> ReclaimInProgressAsync(Guid deliveryId, DateTimeOffset? staleProcessedOn, CancellationToken cancellationToken = default) => new(1);
+            public Exception? ReclaimFailure { get; set; }
+            public ValueTask<int> ReclaimInProgressAsync(Guid deliveryId, DateTimeOffset? staleProcessedOn, CancellationToken cancellationToken = default)
+                => ReclaimFailure != null ? throw ReclaimFailure : new(1);
             public ValueTask MarkAsFailedAsync(Guid deliveryId, string error, DateTimeOffset? nextAttempt, CancellationToken cancellationToken = default) => default;
             public ValueTask MarkAsSkippedAsync(Guid deliveryId, string reason, CancellationToken cancellationToken = default) => default;
             public void Dispose() { }
@@ -399,6 +414,7 @@ namespace Juice.OpenTelemetry.Tests
         private readonly ServiceProvider _provider;
 
         public FakeIntent Intent { get; } = new();
+        public FakeRepository Repository { get; } = new();
         public DeliveryWorker<Context> Worker { get; }
 
         public WorkerRig(DeliveryPolicy policy, string publisher = "fake", string intent = "send-pending", Exception? publishFailure = null)
@@ -407,7 +423,7 @@ namespace Juice.OpenTelemetry.Tests
             services.AddLogging();
             services.AddKeyedSingleton<IDeliveryIntent<Context>>(intent, Intent);
             services.AddKeyedSingleton<ITransportPublisher>(publisher, new FakePublisher(publisher, failure: publishFailure));
-            services.AddScoped<IOutboxRepository<Context>, FakeRepository>();
+            services.AddSingleton<IOutboxRepository<Context>>(Repository);
             _ = new DeliveryProcessorBuilder(publisher, services);
             _provider = services.BuildServiceProvider();
             Worker = new DeliveryWorker<Context>(_provider, publisher, intent, new FixedPolicy(policy), NullLogger<DeliveryWorker<Context>>.Instance);

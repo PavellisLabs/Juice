@@ -15,6 +15,7 @@ namespace Juice.Messaging.Outbox.Delivery.Processing
         private readonly IServiceProvider _serviceProvider;
         private readonly IDeliveryPolicyResolver _policyResolver;
         private readonly ILogger _logger;
+        private readonly string _name;
 
         public string Publisher { get; }
         public string Intent { get; }
@@ -36,6 +37,7 @@ namespace Juice.Messaging.Outbox.Delivery.Processing
             Intent = intent ?? throw new ArgumentNullException(nameof(intent));
             _policyResolver = policyResolver;
             _logger = logger;
+            _name = $"{typeof(TContext).Name}/{publisher}/{intent}";
         }
 
         /// <summary>
@@ -60,14 +62,13 @@ namespace Juice.Messaging.Outbox.Delivery.Processing
             var processor = scope.ServiceProvider.GetRequiredService<DeliveryProcessor<TContext>>();
             processor.Configure(publisher, Policy);
 
-            var name = $"{typeof(TContext).Name}/{Publisher}/{Intent}";
             // only the fetch: a delivery without a trace context must not start under the poll's activity
-            var deliveries = await Polling.PollAsync(name,
+            var deliveries = await Polling.PollAsync(_name,
                 async ct => (await intent.RetrieveDeliveriesAsync(Publisher, Policy, ct)).ToArray(),
                 d => d.Length > 0, cancellationToken);
             if (deliveries.Length > 0)
             {
-                MessagingMetrics.RecordOutboxLag(name, DateTimeOffset.UtcNow - deliveries.Min(d => d.CreationTime));
+                MessagingMetrics.RecordOutboxLag(_name, DateTimeOffset.UtcNow - deliveries.Min(d => d.CreationTime));
             }
             _logger.LogDebug("Retrieved {Count} deliveries for Publisher: {Publisher}, Intent: {Intent}",
                 deliveries.Length, Publisher, Intent);
