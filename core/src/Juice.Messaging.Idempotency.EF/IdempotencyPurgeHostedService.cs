@@ -1,3 +1,4 @@
+using Juice.Messaging.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -19,6 +20,9 @@ namespace Juice.Messaging.Idempotency.EF
     /// </summary>
     public sealed class IdempotencyPurgeHostedService : BackgroundService
     {
+        /// <summary>The <c>juice.worker</c> of the purge's polls (<c>juice.messaging.poll.*</c>).</summary>
+        public const string PollWorker = "idempotency-purge";
+
         private readonly IServiceScopeFactory _scopeFactory;
         private readonly IdempotencyOptions _options;
         private readonly ILogger<IdempotencyPurgeHostedService> _logger;
@@ -62,7 +66,10 @@ namespace Juice.Messaging.Idempotency.EF
         }
 
         /// <summary>Runs a single recover-then-purge pass. Exposed for testing.</summary>
-        public async Task<(int recovered, int purged)> RunOnceAsync(CancellationToken cancellationToken)
+        public Task<(int recovered, int purged)> RunOnceAsync(CancellationToken cancellationToken)
+            => Polling.PollAsync(PollWorker, PurgeAsync, r => r.recovered > 0 || r.purged > 0, cancellationToken);
+
+        private async Task<(int recovered, int purged)> PurgeAsync(CancellationToken cancellationToken)
         {
             using var scope = _scopeFactory.CreateScope();
             var context = scope.ServiceProvider.GetRequiredService<IdempotencyContext>();

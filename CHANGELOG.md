@@ -18,6 +18,11 @@
   the span event `juice.delivery.dead_lettered`, and `juice.outbox.errors` gets the attribute `juice.delivery.dead_lettered=true` for it.
   ⚠️ Dashboards that read `juice.outbox.errors` per series see one new series; sums are unchanged.
 
+### `Juice.Messaging.Idempotency.EF`
+- **The idempotency purge records no trace when idle.** `IdempotencyPurgeHostedService` runs its recover-and-delete pass through
+  `Polling.PollAsync` (worker `idempotency-purge`), so its database spans are dropped like an idle outbox poll's and it shows in
+  `juice.messaging.poll.cycles` instead (`result=empty` when it removed nothing, `work` otherwise).
+
 ### `Juice.Measurement`
 - **`AddExecutionTimeMeasurement(enabled: true, rootSpans: false)`** (and `new TimeTracker(rootSpans: false)`) starts a span for a scope
   only inside an activity, such as a request, so background work no longer starts a root trace per scope. The default is unchanged.
