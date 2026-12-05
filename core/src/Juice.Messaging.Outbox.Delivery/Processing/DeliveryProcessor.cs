@@ -180,6 +180,16 @@ namespace Juice.Messaging.Outbox.Delivery.Processing
                 _logger.LogError(ex, "Failed to reclaim delivery {DeliveryId}: {Message}", delivery.DeliveryId, ex.Message);
                 await HandleDeliveryFailureAsync(delivery, delivery.RetryCount, ex, cancellationToken);
                 DeliveryMetrics.IncrementDeliveryFailure(delivery.PublisherKey, ex.GetType().Name);
+                if (_deliveryPolicy.GetNextAttempt(retryCount) is null)
+                {
+                    // no attempt ran, so the event needs a span of its own
+                    using var activity = MessagingActivity.StartDelivery(delivery.PublisherKey,
+                        delivery.OutboxEvent?.EventTypeName, delivery.EventId.ToString(), delivery.OutboxEvent?.Headers);
+                    MessagingActivity.SetError(activity, ex);
+                    activity?.AddEvent(new ActivityEvent(MessagingActivity.Tags.DeadLettered));
+                    MessagingMetrics.RecordOutboxError(delivery.PublisherKey, delivery.OutboxEvent?.EventTypeName,
+                        ex.GetType().FullName ?? ex.GetType().Name, deadLettered: true);
+                }
                 return false;
             }
 

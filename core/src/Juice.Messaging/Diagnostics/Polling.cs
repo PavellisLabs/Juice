@@ -27,7 +27,7 @@ namespace Juice.Messaging.Diagnostics
             var timestamp = MessagingMetrics.StartTimestamp();
             // never recorded and not started from an ActivitySource: no sampler is asked and no exporter gets it
             var carrier = Activity.Current == null
-                ? new Activity("poll " + worker) { IsAllDataRequested = false }.SetIdFormat(ActivityIdFormat.W3C).Start()
+                ? new Activity("poll") { IsAllDataRequested = false }.SetIdFormat(ActivityIdFormat.W3C).Start()
                 : null;
             T result;
             try
@@ -38,7 +38,8 @@ namespace Juice.Messaging.Diagnostics
             {
                 // before the error span, which would else be dropped with the fetch's spans
                 carrier?.Stop();
-                if (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
+                // a cancelled poll is not an error, whatever the exception: a database provider may throw its own type
+                if (!cancellationToken.IsCancellationRequested)
                 {
                     RecordError(worker, start, timestamp, ex);
                 }
@@ -54,11 +55,8 @@ namespace Juice.Messaging.Diagnostics
             MessagingMetrics.RecordPoll(worker, "error", exception, timestamp);
             using var span = JuiceActivitySource.Source.StartActivity("poll " + worker, ActivityKind.Internal,
                 default(ActivityContext), startTime: start);
-            if (span != null)
-            {
-                span.SetTag(MessagingActivity.Tags.Worker, worker);
-                MessagingActivity.SetError(span, exception);
-            }
+            span?.SetTag(MessagingActivity.Tags.Worker, worker);
+            MessagingActivity.SetError(span, exception);
         }
     }
 }

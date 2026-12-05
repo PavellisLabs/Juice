@@ -100,6 +100,26 @@ namespace Juice.OpenTelemetry.Tests
             ShouldBeDeadLettered(span, metrics);
         }
 
+
+        [Theory]
+        [InlineData(3, false)]
+        [InlineData(4, true)]
+        public async Task Failed_reclaim_dead_letters_only_on_the_last_attempt_Async(int storedRetries, bool deadLettered)
+        {
+            var spans = new LockedList<Activity>();
+            var metrics = new List<Metric>();
+            using var tracer = Sdk.CreateTracerProviderBuilder().AddJuiceInstrumentation().AddInMemoryExporter(spans).Build();
+            using var meter = Sdk.CreateMeterProviderBuilder().AddJuiceInstrumentation().AddInMemoryExporter(metrics).Build();
+            using var rig = new WorkerRig(Policy(4));
+            rig.Repository.ReclaimFailure = new InvalidOperationException("db down");
+            rig.Intent.Next = [WorkerRig.Delivery(DeliveryState.InProgress, storedRetries)];
+
+            await rig.Worker.ExecuteAsync(TestContext.Current.CancellationToken);
+
+            meter.ForceFlush();
+            DeadLetteredErrors(metrics).Should().Be(deadLettered ? 1 : 0);
+            spans.Snapshot().Any(a => a.Events.Any(e => e.Name == Event)).Should().Be(deadLettered);
+        }
         [Fact]
         public async Task Outcome_tag_values_unchanged_Async()
         {
