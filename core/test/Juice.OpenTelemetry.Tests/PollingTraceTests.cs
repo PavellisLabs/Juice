@@ -243,6 +243,7 @@ namespace Juice.OpenTelemetry.Tests
         /// </summary>
         [IntegrationTheory]
         [InlineData("fake")]
+        [InitializeMessageContext]
         public async Task Idle_outbox_on_sql_server_records_no_sqlclient_span_Async(string publisher)
         {
             var configuration = new ConfigurationBuilder()
@@ -257,7 +258,8 @@ namespace Juice.OpenTelemetry.Tests
                 TrustServerCertificate = true
             }.ConnectionString;
             var spans = new LockedList<Activity>();
-            var sent = new TaskCompletionSource();
+            // asynchronous continuations: the test must not run inside the publisher, which is inside the deliver span
+            var sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
             using var host = new HostBuilder()
                 .ConfigureServices(services =>
@@ -303,6 +305,8 @@ namespace Juice.OpenTelemetry.Tests
                     await scope.ServiceProvider.GetRequiredService<IMessageService<OrdersOutboxContext>>()
                         .PublishAsync(new TracedOrderPlaced { OrderNumber = "A-1" }, TestContext.Current.CancellationToken);
                     await sent.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    // the publisher runs inside the span: it is exported when the attempt ends
+                    SpinWait.SpinUntil(() => spans.Snapshot().Any(a => a.OperationName == "deliver " + publisher), TimeSpan.FromSeconds(10));
                     spans.Snapshot().Should().Contain(a => a.OperationName == "deliver " + publisher && a.TraceId == request.TraceId);
                 }
             }
