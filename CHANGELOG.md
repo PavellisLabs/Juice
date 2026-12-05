@@ -2,6 +2,30 @@
 
 ## Features
 
+### `Juice.Messaging`, `Juice.Messaging.Outbox.Delivery`
+- **An idle outbox poll records no trace.** The fetch of a delivery worker ran under no activity, so every poll's database spans were
+  sampled as a root trace of their own (about 75% of the root traces of a busy demo). Now `Polling.PollAsync(worker, fetch, foundWork,
+  cancellationToken)` runs the fetch under an unrecorded activity: with a parent-based sampler (the OpenTelemetry SDK default) the
+  database spans are dropped. ⚠️ With a sampler that ignores the parent (`AlwaysOn`) they are still recorded, as spans whose parent is
+  never exported: the volume is the same as before. Deliveries are processed outside it, so each `deliver` span still continues the
+  trace of its message. Apps with their own polling loops can call `Polling.PollAsync` too. A failed poll is one error span
+  `poll {worker}` (then the exception is rethrown as before); a cancelled one records nothing.
+- **Polling is measured instead, on the `Juice` meter:** `juice.messaging.poll.cycles` (`{cycle}`) and `juice.messaging.poll.duration`
+  (`s`), by `juice.worker` and `result` (`empty`, `work` or `error`, plus `error.type`), and `juice.outbox.lag` (`s`, histogram by
+  `juice.worker`): the age of the oldest delivery of each batch that found work. It counts from creation, so it includes retry backoff
+  and deferral. The worker is `{DbContext}/{publisher}/{intent}`, for example `ContentDbContext/rabbitmq/send-pending`.
+- **A dead-lettered delivery shows on its last `deliver` span:** the failed attempt that leaves no retry (or an abandoned delivery) adds
+  the span event `juice.delivery.dead_lettered`, and `juice.outbox.errors` gets the attribute `juice.delivery.dead_lettered=true` for it.
+  ⚠️ Dashboards that read `juice.outbox.errors` per series see one new series; sums are unchanged.
+
+### `Juice.Measurement`
+- **`AddExecutionTimeMeasurement(enabled: true, rootSpans: false)`** (and `new TimeTracker(rootSpans: false)`) starts a span for a scope
+  only inside an activity, such as a request, so background work no longer starts a root trace per scope. The default is unchanged.
+
+# v10.16.0 - 2026-12-04
+
+## Features
+
 ### `Juice.MediatR`
 - **The mediator span and metrics moved into `Juice.MediatR`, and need no OpenTelemetry SDK.** The span `mediator {operation}` (source
   `Juice`) and the instruments `juice.mediator.requests`, `juice.mediator.errors` and `juice.mediator.request.duration` (meter `Juice`)
