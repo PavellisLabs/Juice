@@ -19,9 +19,10 @@
   ⚠️ Dashboards that read `juice.outbox.errors` per series see one new series; sums are unchanged.
 
 ### `Juice.Messaging.Idempotency.EF`
-- **The idempotency purge records no trace when idle.** `IdempotencyPurgeHostedService` runs its recover-and-delete pass through
-  `Polling.PollAsync` (worker `idempotency-purge`), so its database spans are dropped like an idle outbox poll's and it shows in
-  `juice.messaging.poll.cycles` instead (`result=empty` when it removed nothing, `work` otherwise).
+- **The idempotency purge records no trace.** `IdempotencyPurgeHostedService` runs its recover-and-delete pass through
+  `Polling.PollAsync` (worker `idempotency-purge`). Its update and delete are the poll, so its database spans are always dropped,
+  also on a pass that removed rows. It shows in `juice.messaging.poll.cycles` instead (`result=empty` when it removed nothing,
+  `work` otherwise); a failed pass still leaves one error span, `poll idempotency-purge`.
 
 ### `Juice.Measurement`
 - **`AddExecutionTimeMeasurement(enabled: true, rootSpans: false)`** (and `new TimeTracker(rootSpans: false)`) starts a span for a scope
