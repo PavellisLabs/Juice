@@ -95,6 +95,15 @@ namespace Juice.MediatR.Behaviors
     /// │ 10) Return Response (MediatR pipeline completes)                        │
     /// └─────────────────────────────────────────────────────────────────────────┘
     /// </summary>
+    /// <remarks>
+    /// The handler runs outside the transaction. The behavior begins it after <c>next()</c> returns, so the handler's own statements run in autocommit.
+    /// A <c>pg_advisory_xact_lock</c> or <c>SELECT … FOR UPDATE</c> in the handler is released when its statement ends,
+    /// a check-then-insert (such as a per-tenant cap) can race with a concurrent command, and reads are not in the committing transaction.
+    /// To hold a lock until commit, begin the transaction in the handler with <c>Database.CurrentTransaction ?? BeginTransactionAsync()</c>
+    /// on the scope's context, and roll it back and dispose it if the handler throws: the behavior never rolls back a transaction it did not begin.
+    /// This needs the default, non-retrying execution strategy, because <c>EnableRetryOnFailure</c> refuses user-begun transactions. #147 tracks an opt-in.
+    /// See https://docs.pavellis.com/core/messaging/outbox/#handlers-run-outside-the-transaction
+    /// </remarks>
     /// <typeparam name="TRequest"></typeparam>
     /// <typeparam name="TResponse"></typeparam>
     /// <typeparam name="TContext"></typeparam>
