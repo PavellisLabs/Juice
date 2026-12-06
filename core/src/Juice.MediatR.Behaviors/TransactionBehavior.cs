@@ -100,8 +100,9 @@ namespace Juice.MediatR.Behaviors
     /// A <c>pg_advisory_xact_lock</c> or <c>SELECT … FOR UPDATE</c> in the handler is released when its statement ends,
     /// a check-then-insert (such as a per-tenant cap) can race with a concurrent command, and reads are not in the committing transaction.
     /// To hold a lock until commit, begin the transaction in the handler with <c>Database.CurrentTransaction ?? BeginTransactionAsync()</c>
-    /// on the scope's context, and roll it back and dispose it if the handler throws: the behavior never rolls back a transaction it did not begin.
-    /// This needs the default, non-retrying execution strategy, because <c>EnableRetryOnFailure</c> refuses user-begun transactions. Issue #147 (PavellisLabs/Juice) tracks an opt-in and a framework-side rollback.
+    /// on the scope's context. From 10.17.2 the behavior rolls back and disposes a transaction left open by a failing outermost command, so the handler needs no <c>catch</c>;
+    /// a nested command never rolls back its caller's. Before 10.17.2, roll it back and dispose it yourself if the handler throws.
+    /// This needs the default, non-retrying execution strategy, because <c>EnableRetryOnFailure</c> refuses user-begun transactions. Issue #147 (PavellisLabs/Juice) tracks an opt-in.
     /// See https://docs.pavellis.com/core/messaging/outbox/#handlers-run-outside-the-transaction
     /// </remarks>
     /// <typeparam name="TRequest"></typeparam>
@@ -234,8 +235,11 @@ namespace Juice.MediatR.Behaviors
                 // not fire since the domain data was rolled back.
                 _postCommitActions?.Clear();
 
+                // managedHere means this is the outermost command, so a transaction still open is the one its handler began:
+                // a nested command never gets here and never rolls back its caller's.
                 if (managedHere && !committed)
                 {
+                    await RollbackOpenTransactionAsync();
                     ForgetFailedCommand();
                 }
 
@@ -248,6 +252,46 @@ namespace Juice.MediatR.Behaviors
                 if (managedHere)
                 {
                     _dbContext.EndManage();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Rolls back and disposes a transaction the handler began and left open, so its locks are released and the next command in the
+        /// scope does not take it for an outer behavior's. Never throws: the command's own error is the one to report.
+        /// </summary>
+        private async Task RollbackOpenTransactionAsync()
+        {
+            if (!_dbContext.HasActiveTransaction)
+            {
+                return;
+            }
+            var transaction = _dbContext.Database.CurrentTransaction!;
+            try
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Rolling back the transaction {TransactionId} left open by a failed command failed: {Message}", transaction.TransactionId, ex.Message);
+            }
+            try
+            {
+                await transaction.DisposeAsync();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Disposing the transaction {TransactionId} left open by a failed command failed: {Message}", transaction.TransactionId, ex.Message);
+            }
+            if (_dbContext.Database.CurrentTransaction?.TransactionId == transaction.TransactionId)
+            {
+                try
+                {
+                    _dbContext.Database.UseTransaction(null);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Detaching the transaction {TransactionId} left open by a failed command failed: {Message}", transaction.TransactionId, ex.Message);
                 }
             }
         }

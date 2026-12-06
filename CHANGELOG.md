@@ -28,6 +28,14 @@
 - **`AddExecutionTimeMeasurement(enabled: true, rootSpans: false)`** (and `new TimeTracker(rootSpans: false)`) starts a span for a scope
   only inside an activity, such as a request, so background work no longer starts a root trace per scope. The default is unchanged.
 
+## Fixes
+
+### `Juice.MediatR.Behaviors`
+- **A transaction a failed handler began is rolled back.** A handler may begin the transaction itself to hold its locks until commit.
+  When the handler threw, `TransactionBehavior` left that transaction open, so the next command in the scope took it for an outer
+  behavior's and nothing committed its work. A failing outermost command now rolls back and disposes the transaction left open, so the
+  handler needs no `catch`; a nested command still never rolls back its caller's. Before 10.17.2, roll it back and dispose it yourself.
+
 # v10.16.0 - 2026-12-04
 
 ## Features
