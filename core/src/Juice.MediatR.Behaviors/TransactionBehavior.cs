@@ -243,7 +243,7 @@ namespace Juice.MediatR.Behaviors
                     await RollbackOpenTransactionAsync();
                     ForgetFailedCommand();
 
-                    if (handlerBegan && ex is InvalidOperationException && ex.Message.Contains("user-initiated transactions") && RetriesOnFailure())
+                    if (handlerBegan && ex is InvalidOperationException && ex.Message.Contains("user-initiated transactions"))
                     {
                         throw new InvalidOperationException(
                             $"{typeName}'s handler began a transaction, but this DbContext's execution strategy retries on failure, and EF Core refuses transactions begun outside it. " +
@@ -262,19 +262,6 @@ namespace Juice.MediatR.Behaviors
                 {
                     _dbContext.EndManage();
                 }
-            }
-        }
-
-        // Never throws: a failed check must not replace the command's own error.
-        private bool RetriesOnFailure()
-        {
-            try
-            {
-                return _dbContext.Database.CreateExecutionStrategy().RetriesOnFailure;
-            }
-            catch
-            {
-                return false;
             }
         }
 
