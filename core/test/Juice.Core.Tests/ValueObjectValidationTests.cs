@@ -11,13 +11,16 @@ namespace Juice.Core.Tests
     {
         private sealed class Code : ValueObject
         {
-            public Code(string value)
+            public Code(string value) => Set(value);
+            public string Value { get; private set; } = "";
+
+            public void Set(string value)
             {
+                this.ClearValidationErrors();
                 Value = value;
                 this.NotExceededLength(Value, 3);
                 this.ThrowIfHasErrors();
             }
-            public string Value { get; }
             protected override IEnumerable<object> GetEqualityComponents() { yield return Value; }
         }
 
@@ -26,6 +29,18 @@ namespace Juice.Core.Tests
         {
             var create = () => new Code("ABCD");
             create.Should().Throw<ValidationException>().WithMessage("*max 3 characters*");
+        }
+
+        [Fact]
+        public void Errors_cleared_before_validating_again_are_not_kept()
+        {
+            var code = new Code("ABC");
+            var invalid = () => code.Set("ABCD");
+            invalid.Should().Throw<ValidationException>();
+
+            code.Set("AB");
+
+            code.ValidationErrors.Should().BeEmpty();
         }
 
         [Fact]
