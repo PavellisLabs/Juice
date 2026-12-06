@@ -183,13 +183,15 @@ namespace Juice.Integrations.Tests
             events.OfType<TransactionCommitted>().Should().ContainSingle();
         }
 
-        [Fact(DisplayName = "A retrying strategy refusing the handler's transaction is reported with the command and issue, and the next command commits")]
-        public async Task Retrying_strategy_refusing_handler_transaction_is_explained_Async()
+        [Theory(DisplayName = "A retrying strategy refusing the handler's transaction is reported with the command and issue, and the next command commits")]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task Retrying_strategy_refusing_handler_transaction_is_explained_Async(bool query)
         {
             using var scope = _provider.CreateScope();
             var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
 
-            var send = async () => await mediator.Send(new BeginNote(Guid.NewGuid()));
+            var send = async () => await mediator.Send(new BeginNote(Guid.NewGuid(), Query: query));
             var error = (await send.Should().ThrowAsync<InvalidOperationException>()).Which;
             error.Message.Should().Contain("#147").And.Contain(nameof(BeginNote));
             error.InnerException!.Message.Should().Contain("user-initiated transactions");
@@ -320,8 +322,8 @@ namespace Juice.Integrations.Tests
         /// <summary>Adds a note, then sends <see cref="FailingNote"/> and carries on when it fails.</summary>
         public record AddNestedNote(Guid Id, bool BeginInHandler) : MessageBase, IRequest<Guid>, INoteCommand;
 
-        /// <summary>Begins the transaction in the handler, then queries (or throws <paramref name="Failure"/>).</summary>
-        public record BeginNote(Guid Id, Exception? Failure = null) : MessageBase, IRequest<Guid>, INoteCommand;
+        /// <summary>Begins the transaction in the handler, then queries unless <paramref name="Query"/> is false (so the behavior's own strategy refuses it), or throws <paramref name="Failure"/>.</summary>
+        public record BeginNote(Guid Id, Exception? Failure = null, bool Query = true) : MessageBase, IRequest<Guid>, INoteCommand;
 
         public record FailingNote : MessageBase, IRequest<Guid>, INoteCommand;
 
@@ -370,7 +372,10 @@ namespace Juice.Integrations.Tests
                     throw request.Failure;
                 }
                 context.Notes.Add(new Note(request.Id));
-                await context.Notes.CountAsync(cancellationToken);
+                if (request.Query)
+                {
+                    await context.Notes.CountAsync(cancellationToken);
+                }
                 return request.Id;
             }
         }
