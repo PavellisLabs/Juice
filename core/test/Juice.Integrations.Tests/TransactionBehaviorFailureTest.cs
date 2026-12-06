@@ -183,6 +183,46 @@ namespace Juice.Integrations.Tests
             events.OfType<TransactionCommitted>().Should().ContainSingle();
         }
 
+        [Fact(DisplayName = "A retrying strategy refusing the handler's transaction is reported with the command and issue, and the next command commits")]
+        public async Task Retrying_strategy_refusing_handler_transaction_is_explained_Async()
+        {
+            using var scope = _provider.CreateScope();
+            var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+
+            var send = async () => await mediator.Send(new BeginNote(Guid.NewGuid()));
+            var error = (await send.Should().ThrowAsync<InvalidOperationException>()).Which;
+            error.Message.Should().Contain("#147").And.Contain(nameof(BeginNote));
+            error.InnerException!.Message.Should().Contain("user-initiated transactions");
+
+            var next = new AddNote(Guid.NewGuid());
+            await mediator.Send(next);
+
+            (await NoteIdsAsync()).Should().Equal(next.Id);
+        }
+
+        [Fact(DisplayName = "A handler that begins the transaction and queries commits under the default strategy")]
+        public async Task Handler_transaction_with_a_query_commits_without_retry_Async()
+        {
+            using var provider = BuildServices(retrying: false);
+            using var scope = provider.CreateScope();
+            var command = new BeginNote(Guid.NewGuid());
+
+            await scope.ServiceProvider.GetRequiredService<IMediator>().Send(command);
+
+            (await NoteIdsAsync()).Should().Equal(command.Id);
+        }
+
+        [Fact(DisplayName = "An unrelated error from a handler that began a transaction is rethrown as is under a retrying strategy")]
+        public async Task Unrelated_error_is_not_relabelled_Async()
+        {
+            using var scope = _provider.CreateScope();
+            var failure = new InvalidOperationException("unrelated");
+
+            var send = async () => await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new BeginNote(Guid.NewGuid(), failure));
+
+            (await send.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
+        }
+
         [Theory(DisplayName = "A nested command that fails does not roll back its caller")]
         [InlineData(false)]
         [InlineData(true)]
@@ -232,6 +272,7 @@ namespace Juice.Integrations.Tests
             services.AddMediatR(cfg => cfg.AddOpenBehavior(typeof(NoteTransactionBehavior<,>)));
             services.AddTransient<IRequestHandler<AddNote, Guid>, AddNoteHandler>();
             services.AddTransient<IRequestHandler<AddNestedNote, Guid>, AddNestedNoteHandler>();
+            services.AddTransient<IRequestHandler<BeginNote, Guid>, BeginNoteHandler>();
             services.AddTransient<IRequestHandler<FailingNote, Guid>, FailingNoteHandler>();
             services.AddTransient<INotificationHandler<AuditEvent<Note>>, RecordingHandler>();
             services.AddTransient<INotificationHandler<TransactionCommitted>, RecordingHandler>();
@@ -279,6 +320,9 @@ namespace Juice.Integrations.Tests
         /// <summary>Adds a note, then sends <see cref="FailingNote"/> and carries on when it fails.</summary>
         public record AddNestedNote(Guid Id, bool BeginInHandler) : MessageBase, IRequest<Guid>, INoteCommand;
 
+        /// <summary>Begins the transaction in the handler, then queries (or throws <paramref name="Failure"/>).</summary>
+        public record BeginNote(Guid Id, Exception? Failure = null) : MessageBase, IRequest<Guid>, INoteCommand;
+
         public record FailingNote : MessageBase, IRequest<Guid>, INoteCommand;
 
         public class AddNestedNoteHandler : IRequestHandler<AddNestedNote, Guid>
@@ -312,6 +356,21 @@ namespace Juice.Integrations.Tests
                 {
                     // The caller handles the nested failure and goes on.
                 }
+                return request.Id;
+            }
+        }
+
+        public class BeginNoteHandler(NoteContext context) : IRequestHandler<BeginNote, Guid>
+        {
+            public async ValueTask<Guid> Handle(BeginNote request, CancellationToken cancellationToken)
+            {
+                await context.Database.BeginTransactionAsync(cancellationToken);
+                if (request.Failure != null)
+                {
+                    throw request.Failure;
+                }
+                context.Notes.Add(new Note(request.Id));
+                await context.Notes.CountAsync(cancellationToken);
                 return request.Id;
             }
         }
