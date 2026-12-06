@@ -7,7 +7,7 @@ namespace Juice.Domain
         [NotMapped]
         public IList<string> ValidationErrors => new List<string>();
 
-        protected static bool EqualOperator(ValueObject left, ValueObject right)
+        protected static bool EqualOperator(ValueObject? left, ValueObject? right)
         {
             if (ReferenceEquals(left, null) ^ ReferenceEquals(right, null))
             {
@@ -15,7 +15,7 @@ namespace Juice.Domain
             }
             return ReferenceEquals(left, null) || left.Equals(right);
         }
-        protected static bool NotEqualOperator(ValueObject left, ValueObject right)
+        protected static bool NotEqualOperator(ValueObject? left, ValueObject? right)
         {
             return !(EqualOperator(left, right));
         }
@@ -36,13 +36,7 @@ namespace Juice.Domain
         }
         // Other utility methods
 
-        public static bool operator ==(ValueObject one, ValueObject two)
-        {
-            return one?.Equals(two) ?? false;
-        }
-        public static bool operator !=(ValueObject one, ValueObject two)
-        {
-            return !(one?.Equals(two) ?? false);
-        }
+        public static bool operator ==(ValueObject? one, ValueObject? two) => EqualOperator(one, two);
+        public static bool operator !=(ValueObject? one, ValueObject? two) => NotEqualOperator(one, two);
     }
 }

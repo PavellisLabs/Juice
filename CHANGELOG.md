@@ -10,6 +10,14 @@
   Under a retrying execution strategy (`EnableRetryOnFailure`) EF Core refuses that transaction; the behavior now rethrows EF's error
   as an `InvalidOperationException` that names the command and links the docs (#147), with EF's error as `InnerException`.
 
+### `Juice`
+- **`ValueObject`'s `==` and `!=` treat two nulls as equal.** `one?.Equals(two) ?? false` made `null == null` false, so a check like
+  `x == null` on a value object never matched a missing one, and `x != null` let it through. Both operators now use `EqualOperator`
+  and `NotEqualOperator`, with nullable parameters; a value is still never equal to null, and two values still compare by their
+  components. ⚠️ A `== null` / `!= null` branch on a value object that never ran now runs. The known consumers were checked
+  (PavellisLabs/Juice.Audit#45): every such branch was a latent bug, none relied on the old result. Validation of value objects is a
+  separate bug, fixed in 10.18 (#152).
+
 # v10.17.1 - 2026-12-06
 
 ## Features
