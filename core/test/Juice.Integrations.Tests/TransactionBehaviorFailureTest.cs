@@ -140,6 +140,65 @@ namespace Juice.Integrations.Tests
             (await OutboxEventIdsAsync()).Should().Equal(command.EventId);
         }
 
+        // A retrying execution strategy refuses a transaction the handler began, so these use the default one.
+        [Fact(DisplayName = "A handler that begins the transaction and fails leaves it closed, and the next command commits normally")]
+        public async Task Handler_begun_transaction_is_rolled_back_when_the_handler_fails_Async()
+        {
+            using var provider = BuildServices(retrying: false);
+            var events = provider.GetRequiredService<Recorder>().Events;
+            using var scope = provider.CreateScope();
+            var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var context = scope.ServiceProvider.GetRequiredService<NoteContext>();
+
+            var send = async () => await mediator.Send(new AddNote(Guid.NewGuid(), FailInHandler: true, BeginInHandler: true));
+            await send.Should().ThrowAsync<InvalidOperationException>().WithMessage("handler failed");
+
+            context.Database.CurrentTransaction.Should().BeNull();
+            (await NoteIdsAsync()).Should().BeEmpty("what the handler saved in its transaction is rolled back");
+            (await OutboxEventIdsAsync()).Should().BeEmpty();
+            events.Should().BeEmpty();
+
+            var next = new AddNote(Guid.NewGuid());
+            await mediator.Send(next);
+
+            context.Database.CurrentTransaction.Should().BeNull();
+            (await NoteIdsAsync()).Should().Equal(next.Id);
+            (await OutboxEventIdsAsync()).Should().Equal(next.EventId);
+            events.OfType<TransactionCommitted>().Should().ContainSingle();
+            events.OfType<AuditEvent<Note>>().Should().ContainSingle();
+        }
+
+        [Fact(DisplayName = "A handler that begins the transaction and succeeds still commits through the behavior")]
+        public async Task Handler_begun_transaction_is_committed_by_the_behavior_Async()
+        {
+            using var provider = BuildServices(retrying: false);
+            var events = provider.GetRequiredService<Recorder>().Events;
+            using var scope = provider.CreateScope();
+            var command = new AddNote(Guid.NewGuid(), BeginInHandler: true);
+
+            await scope.ServiceProvider.GetRequiredService<IMediator>().Send(command);
+
+            (await NoteIdsAsync()).Should().Equal(command.Id);
+            (await OutboxEventIdsAsync()).Should().Equal(command.EventId);
+            events.OfType<TransactionCommitted>().Should().ContainSingle();
+        }
+
+        [Theory(DisplayName = "A nested command that fails does not roll back its caller")]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Failed_nested_command_does_not_roll_back_the_caller_Async(bool beginInHandler)
+        {
+            using var provider = BuildServices(retrying: false);
+            var events = provider.GetRequiredService<Recorder>().Events;
+            using var scope = provider.CreateScope();
+            var command = new AddNestedNote(Guid.NewGuid(), beginInHandler);
+
+            await scope.ServiceProvider.GetRequiredService<IMediator>().Send(command);
+
+            (await NoteIdsAsync()).Should().Equal(command.Id);
+            events.OfType<TransactionCommitted>().Should().ContainSingle();
+        }
+
         private async Task<List<Guid>> NoteIdsAsync()
         {
             using var scope = _provider.CreateScope();
@@ -152,13 +211,16 @@ namespace Juice.Integrations.Tests
             return await scope.ServiceProvider.GetRequiredService<NoteContext>().Outbox.Select(e => e.EventId).ToListAsync();
         }
 
-        private ServiceProvider BuildServices()
+        private ServiceProvider BuildServices(bool retrying = true)
         {
             var services = new ServiceCollection();
             services.AddLogging();
 
             var options = new DbContextOptionsBuilder<NoteContext>()
-                .UseSqlite(_connection, o => o.ExecutionStrategy(d => new RetryOnTransient(d)))
+                .UseSqlite(_connection, o =>
+                {
+                    if (retrying) { o.ExecutionStrategy(d => new RetryOnTransient(d)); }
+                })
                 .AddInterceptors(_saves)
                 .Options;
             services.AddScoped(sp => new NoteContext(sp, options));
@@ -169,6 +231,8 @@ namespace Juice.Integrations.Tests
 
             services.AddMediatR(cfg => cfg.AddOpenBehavior(typeof(NoteTransactionBehavior<,>)));
             services.AddTransient<IRequestHandler<AddNote, Guid>, AddNoteHandler>();
+            services.AddTransient<IRequestHandler<AddNestedNote, Guid>, AddNestedNoteHandler>();
+            services.AddTransient<IRequestHandler<FailingNote, Guid>, FailingNoteHandler>();
             services.AddTransient<INotificationHandler<AuditEvent<Note>>, RecordingHandler>();
             services.AddTransient<INotificationHandler<TransactionCommitted>, RecordingHandler>();
 
@@ -207,9 +271,50 @@ namespace Juice.Integrations.Tests
 
         public interface INoteCommand { }
 
-        public record AddNote(Guid Id, bool FailInHandler = false) : MessageBase, IRequest<Guid>, INoteCommand
+        public record AddNote(Guid Id, bool FailInHandler = false, bool BeginInHandler = false) : MessageBase, IRequest<Guid>, INoteCommand
         {
             public Guid EventId { get; } = Guid.NewGuid();
+        }
+
+        /// <summary>Adds a note, then sends <see cref="FailingNote"/> and carries on when it fails.</summary>
+        public record AddNestedNote(Guid Id, bool BeginInHandler) : MessageBase, IRequest<Guid>, INoteCommand;
+
+        public record FailingNote : MessageBase, IRequest<Guid>, INoteCommand;
+
+        public class AddNestedNoteHandler : IRequestHandler<AddNestedNote, Guid>
+        {
+            private readonly NoteContext _context;
+            private readonly IMediator _mediator;
+
+            public AddNestedNoteHandler(NoteContext context, IMediator mediator)
+            {
+                _context = context;
+                _mediator = mediator;
+            }
+
+            public async ValueTask<Guid> Handle(AddNestedNote request, CancellationToken cancellationToken)
+            {
+                if (request.BeginInHandler)
+                {
+                    await _context.Database.BeginTransactionAsync(cancellationToken);
+                }
+                _context.Notes.Add(new Note(request.Id));
+                try
+                {
+                    await _mediator.Send(new FailingNote(), cancellationToken);
+                }
+                catch (InvalidOperationException)
+                {
+                    // The caller handles the nested failure and goes on.
+                }
+                return request.Id;
+            }
+        }
+
+        public class FailingNoteHandler : IRequestHandler<FailingNote, Guid>
+        {
+            public ValueTask<Guid> Handle(FailingNote request, CancellationToken cancellationToken)
+                => throw new InvalidOperationException("nested failed");
         }
 
         public record NoteAdded : IntegrationEvent
@@ -241,10 +346,19 @@ namespace Juice.Integrations.Tests
 
             public async ValueTask<Guid> Handle(AddNote request, CancellationToken cancellationToken)
             {
+                if (request.BeginInHandler)
+                {
+                    await _context.Database.BeginTransactionAsync(cancellationToken);
+                }
                 _context.Notes.Add(new Note(request.Id));
                 await _outbox.AddEventAsync(new NoteAdded { MessageId = request.EventId, NoteId = request.Id });
                 if (request.FailInHandler)
                 {
+                    if (request.BeginInHandler)
+                    {
+                        // A statement that ran in the handler's transaction: only a rollback undoes it.
+                        await _context.SaveChangesAsync(cancellationToken);
+                    }
                     throw new InvalidOperationException("handler failed");
                 }
                 return request.Id;
