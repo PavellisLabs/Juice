@@ -1,3 +1,14 @@
+# Unreleased (10.18.0)
+
+## Fixes
+
+### `Juice`
+- **Value objects throw on invalid input.** `ValueObject.ValidationErrors` returned a new list on every read, so `AddValidationError`
+  added to a list that was thrown away and `ThrowIfHasErrors` never threw: no value object has ever failed validation (#152). The list
+  is now kept. ⚠️ A value object whose constructor or methods validate now throws `ValidationException` on the input it used to
+  accept, such as a string over its `NotExceededLength`. Check what yours validate, and cut or check outside data before it reaches
+  them. The known consumers were checked: none validates a value object from Juice.Audit 10.7.6 (PavellisLabs/Juice.Audit#45).
+
 # v10.17.2 - A failed command's transaction is rolled back
 
 ## Fixes
