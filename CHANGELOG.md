@@ -35,6 +35,8 @@
   When the handler threw, `TransactionBehavior` left that transaction open, so the next command in the scope took it for an outer
   behavior's and nothing committed its work. A failing outermost command now rolls back and disposes the transaction left open, so the
   handler needs no `catch`; a nested command still never rolls back its caller's. Before 10.17.2, roll it back and dispose it yourself.
+  Under a retrying execution strategy (`EnableRetryOnFailure`) EF Core refuses that transaction; the behavior now rethrows EF's error
+  as an `InvalidOperationException` that names the command and links the docs (#147), with EF's error as `InnerException`.
 
 # v10.16.0 - 2026-12-04
 

@@ -102,7 +102,7 @@ namespace Juice.MediatR.Behaviors
     /// To hold a lock until commit, begin the transaction in the handler with <c>Database.CurrentTransaction ?? BeginTransactionAsync()</c>
     /// on the scope's context. From 10.17.2 the behavior rolls back and disposes a transaction left open by a failing outermost command, so the handler needs no <c>catch</c>;
     /// a nested command never rolls back its caller's. Before 10.17.2, roll it back and dispose it yourself if the handler throws.
-    /// This needs the default, non-retrying execution strategy, because <c>EnableRetryOnFailure</c> refuses user-begun transactions. Issue #147 (PavellisLabs/Juice) tracks an opt-in.
+    /// This needs the default, non-retrying execution strategy, because <c>EnableRetryOnFailure</c> refuses user-begun transactions (the behavior reports it, with a pointer to the docs). Issue #147 (PavellisLabs/Juice) tracks an opt-in.
     /// See https://docs.pavellis.com/core/messaging/outbox/#handlers-run-outside-the-transaction
     /// </remarks>
     /// <typeparam name="TRequest"></typeparam>
@@ -239,8 +239,17 @@ namespace Juice.MediatR.Behaviors
                 // a nested command never gets here and never rolls back its caller's.
                 if (managedHere && !committed)
                 {
+                    var handlerBegan = _dbContext.HasActiveTransaction;
                     await RollbackOpenTransactionAsync();
                     ForgetFailedCommand();
+
+                    if (handlerBegan && ex is InvalidOperationException && ex.Message.Contains("user-initiated transactions") && RetriesOnFailure())
+                    {
+                        throw new InvalidOperationException(
+                            $"{typeName}'s handler began a transaction, but this DbContext's execution strategy retries on failure, and EF Core refuses transactions begun outside it. " +
+                            "Don't begin the transaction in the handler, or use the default execution strategy. " +
+                            "See https://docs.pavellis.com/core/messaging/outbox/#handlers-run-outside-the-transaction (PavellisLabs/Juice#147).", ex);
+                    }
                 }
 
                 throw;
@@ -253,6 +262,19 @@ namespace Juice.MediatR.Behaviors
                 {
                     _dbContext.EndManage();
                 }
+            }
+        }
+
+        // Never throws: a failed check must not replace the command's own error.
+        private bool RetriesOnFailure()
+        {
+            try
+            {
+                return _dbContext.Database.CreateExecutionStrategy().RetriesOnFailure;
+            }
+            catch
+            {
+                return false;
             }
         }
 
