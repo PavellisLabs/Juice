@@ -288,6 +288,7 @@ namespace Juice.MediatR.Behaviors
                 try
                 {
                     _dbContext.Database.UseTransaction(null);
+                    await _dbContext.Database.CloseConnectionAsync();
                 }
                 catch (Exception ex)
                 {

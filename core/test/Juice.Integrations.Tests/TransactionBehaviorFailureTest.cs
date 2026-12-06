@@ -299,6 +299,11 @@ namespace Juice.Integrations.Tests
                     await _context.Database.BeginTransactionAsync(cancellationToken);
                 }
                 _context.Notes.Add(new Note(request.Id));
+                if (request.BeginInHandler)
+                {
+                    // Saved in the caller's transaction: if the nested failure rolled it back, the note would be lost.
+                    await _context.SaveChangesAsync(cancellationToken);
+                }
                 try
                 {
                     await _mediator.Send(new FailingNote(), cancellationToken);
