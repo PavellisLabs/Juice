@@ -1,4 +1,26 @@
-# Unreleased
+# v10.17.2 - A failed command's transaction is rolled back
+
+## Fixes
+
+### `Juice.MediatR.Behaviors`
+- **A transaction a failed handler began is rolled back.** A handler may begin the transaction itself to hold its locks until commit.
+  When the handler threw, `TransactionBehavior` left that transaction open, so the next command in the scope took it for an outer
+  behavior's and nothing committed its work. A failing outermost command now rolls back and disposes the transaction left open, so the
+  handler needs no `catch`; a nested command still never rolls back its caller's. Before 10.17.2, roll it back and dispose it yourself.
+  Under a retrying execution strategy (`EnableRetryOnFailure`) EF Core refuses that transaction; the behavior now rethrows EF's error
+  as an `InvalidOperationException` that names the command and links the docs (#147), with EF's error as `InnerException`.
+
+# v10.17.1 - 2026-12-06
+
+## Features
+
+### `Juice.Messaging.Idempotency.EF`
+- **The idempotency purge records no trace.** `IdempotencyPurgeHostedService` runs its recover-and-delete pass through
+  `Polling.PollAsync` (worker `idempotency-purge`). Its update and delete are the poll, so its database spans are always dropped,
+  also on a pass that removed rows. It shows in `juice.messaging.poll.cycles` instead (`result=empty` when it removed nothing,
+  `work` otherwise); a failed pass still leaves one error span, `poll idempotency-purge`.
+
+# v10.17.0 - 2026-12-05
 
 ## Features
 
@@ -18,25 +40,9 @@
   the span event `juice.delivery.dead_lettered`, and `juice.outbox.errors` gets the attribute `juice.delivery.dead_lettered=true` for it.
   ⚠️ Dashboards that read `juice.outbox.errors` per series see one new series; sums are unchanged.
 
-### `Juice.Messaging.Idempotency.EF`
-- **The idempotency purge records no trace.** `IdempotencyPurgeHostedService` runs its recover-and-delete pass through
-  `Polling.PollAsync` (worker `idempotency-purge`). Its update and delete are the poll, so its database spans are always dropped,
-  also on a pass that removed rows. It shows in `juice.messaging.poll.cycles` instead (`result=empty` when it removed nothing,
-  `work` otherwise); a failed pass still leaves one error span, `poll idempotency-purge`.
-
 ### `Juice.Measurement`
 - **`AddExecutionTimeMeasurement(enabled: true, rootSpans: false)`** (and `new TimeTracker(rootSpans: false)`) starts a span for a scope
   only inside an activity, such as a request, so background work no longer starts a root trace per scope. The default is unchanged.
-
-## Fixes
-
-### `Juice.MediatR.Behaviors`
-- **A transaction a failed handler began is rolled back.** A handler may begin the transaction itself to hold its locks until commit.
-  When the handler threw, `TransactionBehavior` left that transaction open, so the next command in the scope took it for an outer
-  behavior's and nothing committed its work. A failing outermost command now rolls back and disposes the transaction left open, so the
-  handler needs no `catch`; a nested command still never rolls back its caller's. Before 10.17.2, roll it back and dispose it yourself.
-  Under a retrying execution strategy (`EnableRetryOnFailure`) EF Core refuses that transaction; the behavior now rethrows EF's error
-  as an `InvalidOperationException` that names the command and links the docs (#147), with EF's error as `InnerException`.
 
 # v10.16.0 - 2026-12-04
 
