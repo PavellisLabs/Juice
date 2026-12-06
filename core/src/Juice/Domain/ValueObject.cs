@@ -5,7 +5,7 @@ namespace Juice.Domain
     public abstract class ValueObject : IValidatable
     {
         [NotMapped]
-        public IList<string> ValidationErrors => new List<string>();
+        public IList<string> ValidationErrors { get; } = new List<string>();
 
         protected static bool EqualOperator(ValueObject? left, ValueObject? right)
         {
