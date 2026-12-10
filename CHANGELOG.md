@@ -1,5 +1,13 @@
 # v10.17.2 - A failed command's transaction is rolled back
 
+## Security
+
+### `Juice.AspNetCore`
+- **Patched dependencies (#155).** `Microsoft.AspNetCore.Mvc.NewtonsoftJson` is pinned to the patched release of each .NET line (net8.0 and
+  later) for [GHSA-ffhp-5cmr-mj35](https://github.com/advisories/GHSA-ffhp-5cmr-mj35) (high); `Microsoft.Identity.Web` is 4.16.1 for
+  [GHSA-699m-v2jh-245p](https://github.com/advisories/GHSA-699m-v2jh-245p) (moderate); `Microsoft.Bcl.Cryptography` is 10.0.16 for
+  [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg) (CVE-2026-128145). Restore no longer reports NU1902/NU1903.
+
 ## Fixes
 
 ### `Juice.MediatR.Behaviors`
