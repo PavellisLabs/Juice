@@ -1,3 +1,13 @@
+# Unreleased
+
+## Features
+
+### `Juice.Messaging`, `Juice.EventBus.RabbitMQ`, `Juice.EventBus.NATS`
+- **Consumer spans carry the delivery attempt.** A `process` span now has `juice.delivery.attempt` (int, 1-based) and
+  `juice.delivery.redelivered` (bool), set through the new `MessagingActivity.SetDelivery`. RabbitMQ counts attempts from the
+  `x-attempts` header and is redelivered when the broker says so or the attempt is above 1; JetStream uses `NumDelivered`.
+  The local transports never redeliver and are not tagged. `StartProcess` is unchanged.
+
 # v10.17.2 - A failed command's transaction is rolled back
 
 ## Security
