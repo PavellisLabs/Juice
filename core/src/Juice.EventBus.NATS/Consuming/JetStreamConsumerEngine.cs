@@ -353,6 +353,7 @@ namespace Juice.EventBus.NATS.Consuming
                 // continues the trace carried by the message (traceparent header)
                 var started = MessagingMetrics.StartTimestamp();
                 using var activity = MessagingActivity.StartProcess("nats", _endpoint.Destination, eventName, messageId, headers, _endpoint.DurableName);
+                MessagingActivity.SetDelivery(activity, (int)msg.NumDelivered, msg.NumDelivered > 1);
                 using (var progressCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                 {
                     var progress = SendProgressAsync(msg, progressCts.Token);

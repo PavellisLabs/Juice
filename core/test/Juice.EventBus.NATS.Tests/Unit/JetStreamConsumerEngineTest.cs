@@ -488,6 +488,38 @@ namespace Juice.EventBus.NATS.Tests.Unit
             h.Parked.Should().ContainSingle().Which.Headers["x-death-reason"].Should().Be("NotHandled");
         }
 
+        [Theory]
+        [InlineData(1UL, false)]
+        [InlineData(3UL, true)]
+        public async Task NumDeliveredShouldTagAttemptAndRedeliveredAsync(ulong numDelivered, bool redelivered)
+        {
+            using var h = new Harness(_output);
+            var evt = new ContentPublishedIntegrationEvent("tags");
+            var msg = h.Message(evt, numDelivered: numDelivered);
+            System.Diagnostics.Activity? process = null;
+            using var listener = new System.Diagnostics.ActivityListener
+            {
+                ShouldListenTo = s => s.Name == Juice.Messaging.Diagnostics.JuiceActivitySource.Name,
+                Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _)
+                    => System.Diagnostics.ActivitySamplingResult.AllDataAndRecorded,
+                ActivityStopped = a =>
+                {
+                    if (a.Kind == System.Diagnostics.ActivityKind.Consumer
+                        && Equals(a.GetTagItem("messaging.message.id"), evt.MessageId.ToString()))
+                    {
+                        process = a;
+                    }
+                }
+            };
+            System.Diagnostics.ActivitySource.AddActivityListener(listener);
+
+            await h.Engine.HandleAsync(msg, CancellationToken.None);
+
+            process.Should().NotBeNull();
+            process!.GetTagItem("juice.delivery.attempt").Should().Be((int)numDelivered);
+            process.GetTagItem("juice.delivery.redelivered").Should().Be(redelivered);
+        }
+
         #endregion
     }
 }

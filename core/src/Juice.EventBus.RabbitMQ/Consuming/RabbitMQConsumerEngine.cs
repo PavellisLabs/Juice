@@ -650,6 +650,8 @@ namespace Juice.EventBus.RabbitMQ.Consuming
             // continues the trace carried by the message (traceparent header)
             var started = MessagingMetrics.StartTimestamp();
             using var activity = MessagingActivity.StartProcess("rabbitmq", _queueName, routingKey, messageId, headers, _queueName);
+            var attempt = (headers.GetHeaderInt("x-attempts") ?? 0) + 1;
+            MessagingActivity.SetDelivery(activity, attempt, eventArgs.Redelivered || attempt > 1);
             try
             {
                 MessageContext.Initialize(

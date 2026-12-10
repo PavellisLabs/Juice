@@ -106,6 +106,19 @@ namespace Juice.Messaging.Diagnostics
         }
 
         /// <summary>
+        /// Tags a consumer span with its 1-based delivery attempt and whether the broker delivered the message again.
+        /// </summary>
+        public static void SetDelivery(Activity? activity, int attempt, bool redelivered)
+        {
+            if (activity is not { IsAllDataRequested: true })
+            {
+                return;
+            }
+            activity.SetTag(Tags.Attempt, attempt);
+            activity.SetTag(Tags.Redelivered, redelivered);
+        }
+
+        /// <summary>
         /// Span for one integration event handler.
         /// </summary>
         public static Activity? StartHandle(Type handlerType, string? messageType)
@@ -289,6 +302,8 @@ namespace Juice.Messaging.Diagnostics
             public const string RetryCount = "juice.delivery.retry_count";
             /// <summary>Bounded: the configured worker names only.</summary>
             public const string Worker = "juice.worker";
+            public const string Attempt = "juice.delivery.attempt";
+            public const string Redelivered = "juice.delivery.redelivered";
             public const string DeadLettered = "juice.delivery.dead_lettered";
             public const string CorrelationId = "juice.correlation_id";
             public const string CausationId = "juice.causation_id";
