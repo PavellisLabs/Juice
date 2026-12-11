@@ -113,8 +113,9 @@ namespace Juice.MediatR.Behaviors
                 MediatorMetrics.IncrementIdentifiedCommandProcessed(commandName);
                 return result;
             }
-            // A begin that threw (in progress elsewhere, a conflict, a store error) took no record: nothing to reset.
-            catch (Exception) when (begin != null)
+            // Only a record this call created is ours to reset: not one that threw (in progress elsewhere, a conflict, a
+            // store error), nor another execution's completed record whose stored result failed to replay.
+            catch (Exception) when (begin?.Outcome == IdempotencyOutcome.Created)
             {
                 await _idempotencyService.TryCompleteRequestAsync(scope, request.IdempotencyKey, false, cancellationToken: cancellationToken);
                 MediatorMetrics.IncrementIdentifiedCommandFailed(commandName);
@@ -173,8 +174,9 @@ namespace Juice.MediatR.Behaviors
                 MediatorMetrics.IncrementIdentifiedCommandProcessed(commandName);
                 return;
             }
-            // A begin that threw (in progress elsewhere, a conflict, a store error) took no record: nothing to reset.
-            catch (Exception) when (begin != null)
+            // Only a record this call created is ours to reset: not one that threw (in progress elsewhere, a conflict, a
+            // store error), nor another execution's completed record whose stored result failed to replay.
+            catch (Exception) when (begin?.Outcome == IdempotencyOutcome.Created)
             {
                 await _idempotencyService.TryCompleteRequestAsync(scope, request.IdempotencyKey, false, cancellationToken: cancellationToken);
                 MediatorMetrics.IncrementIdentifiedCommandFailed(commandName);

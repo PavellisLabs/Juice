@@ -72,6 +72,16 @@ namespace Juice.EventBus.RabbitMQ.Consuming
 
         private RabbitMQConsumerStatus Status => _status!;
 
+        internal void Configure(string serviceKey, RabbitMQConsumerEndpoint endpoint, ISubscriptionsManager subscriptionsManager)
+        {
+            _serviceKey = serviceKey;
+            _endpoint = endpoint;
+            _queueName = endpoint.Queue;
+            _dlRoutingPattern = endpoint.DLRoutingPattern ?? _dlRoutingPattern;
+            _subscriptionsManager = subscriptionsManager;
+            _qosPrefetchCount = endpoint.QosPrefetchCount;
+        }
+
         /// <summary>
         /// Starts consuming, retrying until it does or <paramref name="stoppingToken"/> is cancelled. Returns once consuming (or stopped);
         /// a consumer lost later starts again by itself.
@@ -83,15 +93,10 @@ namespace Juice.EventBus.RabbitMQ.Consuming
             RabbitMQConsumerStatus status,
             CancellationToken stoppingToken)
         {
-            _serviceKey = serviceKey;
-            _endpoint = endpoint;
+            Configure(serviceKey, endpoint, subscriptionsManager);
             _status = status;
             _persistentConnection = _keyedService.GetKeyedService<IRabbitMQPersistentConnection>(endpoint.ConnectionName)
                 ?? throw new InvalidOperationException($"RabbitMQ connection with name '{endpoint.ConnectionName}' is not registered.");
-            _queueName = endpoint.Queue;
-            _dlRoutingPattern = endpoint.DLRoutingPattern ?? _dlRoutingPattern;
-            _subscriptionsManager = subscriptionsManager;
-            _qosPrefetchCount = endpoint.QosPrefetchCount;
 
             Interlocked.Exchange(ref _restarting, 1);
             try
@@ -456,7 +461,7 @@ namespace Juice.EventBus.RabbitMQ.Consuming
             }
         }
 
-        private async Task HandleAsync(IChannel channel, BasicDeliverEventArgs eventArgs)
+        internal async Task HandleAsync(IChannel channel, BasicDeliverEventArgs eventArgs)
         {
             var headers = eventArgs.BasicProperties.Headers ?? new Dictionary<string, object?>();
             var routingKey = headers.GetHeaderString("x-original-routing-key") ?? eventArgs.RoutingKey;

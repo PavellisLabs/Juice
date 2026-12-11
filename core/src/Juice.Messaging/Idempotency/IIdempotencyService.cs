@@ -2,6 +2,11 @@ namespace Juice.Messaging.Idempotency
 {
     public interface IIdempotencyService
     {
+        /// <summary>
+        /// Completes a request this caller began: stores the result on success, releases the key on failure. A store error
+        /// is logged, not thrown: the operation already ran, so the caller's outcome stands. Until the store is back the key
+        /// stays in progress, for <see cref="IdempotencyOptions.InFlightTtl"/> at most.
+        /// </summary>
         ValueTask TryCompleteRequestAsync(string scope, string key, bool success,
             object? result = default, CancellationToken cancellationToken = default);
 

@@ -77,11 +77,10 @@ namespace Juice.Messaging.Idempotency.Redis
             var resultKey = GetResultKey(scope, key);
             var stateKey = GetStateKey(scope, key);
             var hashKey = GetHashKey(scope, key);
-            var connection = await ConnectionProvider.GetConnectionAsync();
-            var db = connection.GetDatabase();
-
             try
             {
+                // inside the try: a completion never throws on a store error, as the other stores' don't
+                var db = (await ConnectionProvider.GetConnectionAsync()).GetDatabase();
                 if (success)
                 {
                     // Use Redis transaction to ensure atomicity

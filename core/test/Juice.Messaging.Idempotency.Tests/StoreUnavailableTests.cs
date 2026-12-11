@@ -42,6 +42,18 @@ namespace Juice.Messaging.Idempotency.Tests
             await begin.Should().ThrowAsync<RedisConnectionException>();
         }
 
+        [Theory(DisplayName = "Redis: a completion without a connection is logged, not thrown: the operation already ran")]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task Redis_completion_without_a_connection_doesnt_throwAsync(bool success)
+        {
+            var store = Redis(new FailingConnectionProvider());
+
+            var complete = () => store.TryCompleteRequestAsync("scope", "key", success, "result", CancellationToken.None).AsTask();
+
+            await complete.Should().NotThrowAsync();
+        }
+
         [Fact(DisplayName = "DistributedCache: a cache that fails is an error, not InProgress")]
         public async Task DistributedCache_failure_throwsAsync()
         {
