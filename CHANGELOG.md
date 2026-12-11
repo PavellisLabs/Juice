@@ -8,6 +8,8 @@
   `x-attempts` header and is redelivered when the broker says so or the attempt is above 1; JetStream uses `NumDelivered`.
   The local transports never redeliver and are not tagged. `StartProcess` is unchanged.
 
+# v10.17.3 - Consumers no longer drop messages while the idempotency store is unreachable
+
 ## Fixes
 
 ### `Juice.EventBus.RabbitMQ`, `Juice.EventBus.NATS`, `Juice.Messaging.Idempotency.Redis`, `Juice.Messaging.Idempotency.Caching`, `Juice.Messaging.Idempotency.EF`
@@ -29,8 +31,9 @@
     long outage or a crashed holder, a later handler failure may skip its remaining tiers (parked, or terminated without parking),
     and a finite `MaxDeliver` can run out. Keep `MaxDeliver` unlimited (the default, -1) or well above `InFlightTtl` / 5 s plus
     the tiers, and enable parking.
-  - ⚠️ On the local routes `InProgress` is still deferred without using a retry (10.11), but a store outage now fails the delivery
-    and counts against `MaxRetryAttempts`, where it was deferred before. The default policy retries for about 75 minutes.
+  - ⚠️ On the local routes `InProgress` is still deferred without using a retry (10.11). With the Redis or DistributedCache store,
+    a store outage now fails the delivery and counts against `MaxRetryAttempts`, where it was deferred before (the EF store
+    already failed it). The default policy retries for about 75 minutes.
   - ⚠️ With the Redis or DistributedCache store, an HTTP request whose idempotency store is unreachable now fails with the store's
     exception (500) instead of 409 "in progress", and an `IIdempotentRequest` command throws it instead of
     `DuplicateRequestInProgressException`.
