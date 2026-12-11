@@ -74,6 +74,64 @@ namespace Juice.MediatR.Tests
 
             provider.GetRequiredService<FlakyCommandHandler.Calls>().Count.Should().Be(2);
         }
+
+        [Fact(DisplayName = "A begin that throws releases nothing: the key may be another execution's")]
+        public async Task A_failed_begin_doesnt_reset_the_keyAsync()
+        {
+            var store = new FixedStore(null);
+            using var provider = Build(store);
+
+            var send = () => SendAsync(provider, Guid.NewGuid().ToString());
+
+            await send.Should().ThrowAsync<TimeoutException>();
+            store.Completions.Should().Be(0);
+            provider.GetRequiredService<FlakyCommandHandler.Calls>().Count.Should().Be(0);
+        }
+
+        [Fact(DisplayName = "A completed record whose result can't be replayed isn't released: the command would run twice")]
+        public async Task A_failed_replay_doesnt_reset_a_completed_keyAsync()
+        {
+            var store = new FixedStore(new(Juice.Messaging.Idempotency.IdempotencyOutcome.Completed, "{ not json"));
+            using var provider = Build(store);
+
+            var send = () => SendAsync(provider, Guid.NewGuid().ToString());
+
+            await send.Should().ThrowAsync<Exception>();
+            store.Completions.Should().Be(0);
+            provider.GetRequiredService<FlakyCommandHandler.Calls>().Count.Should().Be(0);
+        }
+
+        private static ServiceProvider Build(FixedStore store)
+        {
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddMediatR(cfg =>
+            {
+                cfg.RegisterServicesFromAssemblyContaining<FlakyCommandHandler>();
+                cfg.AddIdempotencyRequestBehavior();
+            });
+            services.AddMessaging();
+            services.AddSingleton<Juice.Messaging.Idempotency.IIdempotencyService>(store);
+            services.AddSingleton<FlakyCommandHandler.Calls>();
+            return services.BuildServiceProvider();
+        }
+
+        /// <summary>Begins with <paramref name="begin"/>, or throws as an unreachable store does when it is null.</summary>
+        private sealed class FixedStore(Juice.Messaging.Idempotency.IdempotencyResult? begin) : Juice.Messaging.Idempotency.IIdempotencyService
+        {
+            public int Completions;
+
+            public ValueTask<Juice.Messaging.Idempotency.IdempotencyResult> TryBeginRequestAsync(string scope, string key,
+                string? requestHash = null, CancellationToken cancellationToken = default)
+                => begin is null ? throw new TimeoutException("store unreachable (test)") : ValueTask.FromResult(begin);
+
+            public ValueTask TryCompleteRequestAsync(string scope, string key, bool success, object? result = null,
+                CancellationToken cancellationToken = default)
+            {
+                Interlocked.Increment(ref Completions);
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 
     public record FlakyCommand(string IdempotencyKey) : MessageBase, IRequest<IOperationResult>, IIdempotentRequest;

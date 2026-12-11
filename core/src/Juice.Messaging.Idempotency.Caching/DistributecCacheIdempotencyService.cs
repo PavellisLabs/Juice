@@ -151,48 +151,41 @@ namespace Juice.Messaging.Idempotency.Cache
             var stateKey = GetStateKey(scope, key);
             var resultKey = GetResultKey(scope, key);
 
-            try
+            // A cache error is thrown, not reported as InProgress: nothing is known to hold the key.
+            var hashKey = GetHashKey(scope, key);
+
+            var existingRequest = await _cache.GetStringAsync(requestKey, cancellationToken);
+            if (existingRequest == null)
             {
-                var hashKey = GetHashKey(scope, key);
-
-                var existingRequest = await _cache.GetStringAsync(requestKey, cancellationToken);
-                if (existingRequest == null)
+                var cacheOptions = new DistributedCacheEntryOptions
                 {
-                    var cacheOptions = new DistributedCacheEntryOptions
-                    {
-                        AbsoluteExpirationRelativeToNow = _options.InFlightTtl
-                    };
-                    await _cache.SetStringAsync(requestKey, DateTimeOffset.UtcNow.ToString("O"), cacheOptions, cancellationToken);
-                    await _cache.SetStringAsync(stateKey, "pending", cacheOptions, cancellationToken);
-                    if (!string.IsNullOrEmpty(requestHash))
-                    {
-                        await _cache.SetStringAsync(hashKey, requestHash, cacheOptions, cancellationToken);
-                    }
-                    return new IdempotencyResult(IdempotencyOutcome.Created);
-                }
-
-                // Same key, materially different payload → conflict (FR-005).
-                var storedHash = await _cache.GetStringAsync(hashKey, cancellationToken);
-                if (!string.IsNullOrEmpty(storedHash) && !string.IsNullOrEmpty(requestHash)
-                    && !string.Equals(storedHash, requestHash, StringComparison.Ordinal))
+                    AbsoluteExpirationRelativeToNow = _options.InFlightTtl
+                };
+                await _cache.SetStringAsync(requestKey, DateTimeOffset.UtcNow.ToString("O"), cacheOptions, cancellationToken);
+                await _cache.SetStringAsync(stateKey, "pending", cacheOptions, cancellationToken);
+                if (!string.IsNullOrEmpty(requestHash))
                 {
-                    return new IdempotencyResult(IdempotencyOutcome.Conflict);
+                    await _cache.SetStringAsync(hashKey, requestHash, cacheOptions, cancellationToken);
                 }
-
-                var state = await _cache.GetStringAsync(stateKey, cancellationToken);
-                if (state == "completed")
-                {
-                    var stored = await _cache.GetStringAsync(resultKey, cancellationToken);
-                    return new IdempotencyResult(IdempotencyOutcome.Completed, stored);
-                }
-
-                return new IdempotencyResult(IdempotencyOutcome.InProgress);
+                return new IdempotencyResult(IdempotencyOutcome.Created);
             }
-            catch (Exception ex)
+
+            // Same key, materially different payload → conflict (FR-005).
+            var storedHash = await _cache.GetStringAsync(hashKey, cancellationToken);
+            if (!string.IsNullOrEmpty(storedHash) && !string.IsNullOrEmpty(requestHash)
+                && !string.Equals(storedHash, requestHash, StringComparison.Ordinal))
             {
-                _logger.LogError(ex, "Error beginning request {RequestId} for {CommandType}", key, scope);
-                return new IdempotencyResult(IdempotencyOutcome.InProgress);
+                return new IdempotencyResult(IdempotencyOutcome.Conflict);
             }
+
+            var state = await _cache.GetStringAsync(stateKey, cancellationToken);
+            if (state == "completed")
+            {
+                var stored = await _cache.GetStringAsync(resultKey, cancellationToken);
+                return new IdempotencyResult(IdempotencyOutcome.Completed, stored);
+            }
+
+            return new IdempotencyResult(IdempotencyOutcome.InProgress);
         }
     }
 }

@@ -394,8 +394,11 @@ namespace Juice.EventBus.NATS.Consuming
                 {
                     case EventDispatchResult.Success:
                     case EventDispatchResult.Duplicated:
-                    case EventDispatchResult.InProgress:
                         await msg.AckAsync(cancellationToken);
+                        break;
+                    case EventDispatchResult.InProgress:
+                        // Not acknowledged: the delivery holding it can still fail, or has crashed. Redelivered as a dispatch that throws is.
+                        await msg.NakAsync(FallbackRedeliveryDelay, cancellationToken);
                         break;
                     case EventDispatchResult.NotHandled:
                         if (_logger.IsEnabled(LogLevel.Debug))

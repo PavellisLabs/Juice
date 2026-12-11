@@ -8,6 +8,38 @@
   `x-attempts` header and is redelivered when the broker says so or the attempt is above 1; JetStream uses `NumDelivered`.
   The local transports never redeliver and are not tagged. `StartProcess` is unchanged.
 
+## Fixes
+
+### `Juice.EventBus.RabbitMQ`, `Juice.EventBus.NATS`, `Juice.Messaging.Idempotency.Redis`, `Juice.Messaging.Idempotency.Caching`, `Juice.Messaging.Idempotency.EF`
+- **A consumer no longer loses a message while its idempotency store is unreachable, or while another delivery holds the
+  message (data loss).** The Redis and DistributedCache stores reported a failure (no connection, a command that threw) as
+  `InProgress`, and the RabbitMQ and NATS consumers acknowledged `InProgress` like a duplicate, so no handler ran and the message
+  was gone. A genuine `InProgress` was lost the same way when its holder then failed, or had crashed: its marker outlives it for
+  `InFlightTtl` (15 minutes), and the broker's redelivery was acknowledged. Now:
+  - `TryBeginRequestAsync` throws on a store error, in every store (the EF store did already, except for a failed save it found
+    no row for). `InProgress` only means that another execution holds the key.
+  - `TryCompleteRequestAsync` never throws on a store error; it logs it, as the EF and cache stores already did. Redis threw when
+    it had no connection, so a handled message was retried after its handler succeeded.
+  - The consumers don't acknowledge `InProgress`, and a store outage is handled like a failed dispatch (retry, park or
+    dead-letter) instead of being acknowledged and lost. RabbitMQ sends both through its retry tiers and `ParkAfter` (without
+    either, the message is rejected and the queue's dead-lettering decides); NATS redelivers them after 5 s.
+  - ⚠️ On RabbitMQ a message whose holder crashed is retried until the marker expires; give such consumers parking, or retry
+    tiers that last longer than `InFlightTtl`, so it isn't rejected or parked first.
+  - ⚠️ On NATS each of those 5 s redeliveries raises the message's delivery count, which the retry tiers count as attempts: after a
+    long outage or a crashed holder, a later handler failure may skip its remaining tiers (parked, or terminated without parking),
+    and a finite `MaxDeliver` can run out. Keep `MaxDeliver` unlimited (the default, -1) or well above `InFlightTtl` / 5 s plus
+    the tiers, and enable parking.
+  - ⚠️ On the local routes `InProgress` is still deferred without using a retry (10.11), but a store outage now fails the delivery
+    and counts against `MaxRetryAttempts`, where it was deferred before. The default policy retries for about 75 minutes.
+  - ⚠️ With the Redis or DistributedCache store, an HTTP request whose idempotency store is unreachable now fails with the store's
+    exception (500) instead of 409 "in progress", and an `IIdempotentRequest` command throws it instead of
+    `DuplicateRequestInProgressException`.
+
+### `Juice.MediatR.Behaviors`
+- **`IdempotencyRequestBehavior` releases only a key it created.** When the begin threw (an unreachable store), the behavior
+  marked the key failed, which could release a key another execution held once the store was back. It did the same when a
+  completed record's stored result failed to replay, so the next attempt ran the command a second time.
+
 # v10.17.2 - A failed command's transaction is rolled back
 
 ## Security
