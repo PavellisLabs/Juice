@@ -80,7 +80,7 @@ namespace Juice.Messaging.Idempotency.EF
                         .FirstOrDefaultAsync(r => r.Scope == scope && r.Key == key, cancellationToken);
                     if (record == null)
                     {
-                        return new IdempotencyResult(IdempotencyOutcome.InProgress);
+                        throw; // not a lost race: the save failed for another reason, and nothing holds the key
                     }
                 }
             }
