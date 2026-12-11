@@ -13,7 +13,10 @@ using Juice.EventBus.NATS.Policies;
 using Juice.EventBus.Policies;
 using Juice.EventBus.Subscriptions;
 using Juice.Messaging;
+using Juice.Messaging.Idempotency;
 using Juice.Messaging.Integrations;
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -86,11 +89,15 @@ namespace Juice.EventBus.NATS.Tests.Unit
             private readonly IMessageSerializer _serializer;
 
             public Harness(ITestOutputHelper output, ConsumeRetryPolicyOptions? retry = null, bool withRetryProvider = true,
-                Action<JetStreamConsumerEndpoint>? endpoint = null, bool subscribe = true)
+                Action<JetStreamConsumerEndpoint>? endpoint = null, bool subscribe = true, IDistributedCache? cache = null)
             {
                 var services = new ServiceCollection();
                 services.AddLogging(b => b.AddTestOutputLogger(output).SetMinimumLevel(LogLevel.Debug));
                 services.AddDistributedMemoryCache();
+                if (cache != null)
+                {
+                    services.AddSingleton(cache);
+                }
                 services.AddMessaging().AddIdempotencyDistributedCache();
                 services.AddEventBus().AddConsumerServices("test");
                 services.AddSingleton<HandlerProbe>();
@@ -190,6 +197,71 @@ namespace Juice.EventBus.NATS.Tests.Unit
             first.Final.Should().Be("ack");
             second.Final.Should().Be("ack");
             h.Probe.Attempts[evt.MessageId].Should().Be(1);
+        }
+
+        [Fact(DisplayName = "A message another delivery holds is redelivered later, not acknowledged")]
+        public async Task InProgressShouldBeRedeliveredAsync()
+        {
+            using var h = new Harness(_output);
+            var evt = new ContentPublishedIntegrationEvent("held");
+            using var holder = h.Services.CreateScope();
+            var idempotency = holder.ServiceProvider.GetRequiredService<IIdempotencyService>();
+            var key = $"test:{evt.MessageId}";
+            (await idempotency.TryBeginRequestAsync(nameof(ContentPublishedIntegrationEvent), key)).Outcome
+                .Should().Be(IdempotencyOutcome.Created);
+            var held = h.Message(evt);
+
+            await h.Engine.HandleAsync(held, CancellationToken.None);
+
+            held.Final.Should().Be("nak", "the holder can still fail, and then nothing else would handle the message");
+            h.Probe.Attempts.Should().BeEmpty();
+
+            // the holder failed (or crashed and its marker expired): the redelivery runs the handler
+            await idempotency.TryCompleteRequestAsync(nameof(ContentPublishedIntegrationEvent), key, false);
+            var redelivered = h.Message(evt, numDelivered: 2);
+            await h.Engine.HandleAsync(redelivered, CancellationToken.None);
+
+            redelivered.Final.Should().Be("ack");
+            h.Probe.CompletedCount.Should().Be(1);
+        }
+
+        [Fact(DisplayName = "A message is redelivered while the idempotency store is unreachable, not acknowledged")]
+        public async Task UnreachableIdempotencyStoreShouldRedeliverAsync()
+        {
+            var cache = new SwitchableCache { Down = true };
+            using var h = new Harness(_output, cache: cache);
+            var evt = new ContentPublishedIntegrationEvent("store down");
+            var first = h.Message(evt);
+
+            await h.Engine.HandleAsync(first, CancellationToken.None);
+
+            first.Final.Should().Be("nak");
+            h.Probe.Attempts.Should().BeEmpty();
+
+            cache.Down = false;
+            var redelivered = h.Message(evt, numDelivered: 2);
+            await h.Engine.HandleAsync(redelivered, CancellationToken.None);
+
+            redelivered.Final.Should().Be("ack");
+            h.Probe.CompletedCount.Should().Be(1);
+        }
+
+        /// <summary>An in-memory cache that throws, as an unreachable Redis does, while <see cref="Down"/>.</summary>
+        private sealed class SwitchableCache : IDistributedCache
+        {
+            private readonly MemoryDistributedCache _cache = new(Options.Create(new MemoryDistributedCacheOptions()));
+            public volatile bool Down;
+
+            private IDistributedCache Cache => Down ? throw new TimeoutException("cache unreachable (test)") : _cache;
+            public byte[]? Get(string key) => Cache.Get(key);
+            public Task<byte[]?> GetAsync(string key, CancellationToken token = default) => Cache.GetAsync(key, token);
+            public void Set(string key, byte[] value, DistributedCacheEntryOptions options) => Cache.Set(key, value, options);
+            public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default)
+                => Cache.SetAsync(key, value, options, token);
+            public void Refresh(string key) => Cache.Refresh(key);
+            public Task RefreshAsync(string key, CancellationToken token = default) => Cache.RefreshAsync(key, token);
+            public void Remove(string key) => Cache.Remove(key);
+            public Task RemoveAsync(string key, CancellationToken token = default) => Cache.RemoveAsync(key, token);
         }
 
         [Fact]

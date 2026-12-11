@@ -11,6 +11,8 @@ namespace Juice.Messaging.Idempotency
         /// distinguishes Created / InProgress / Completed / Conflict and, when a fingerprint is
         /// supplied, detects reuse of a key with a materially different payload. Pair each
         /// <see cref="IdempotencyOutcome.Created"/> with a <see cref="TryCompleteRequestAsync"/> call.
+        /// A store that can't be reached throws: <see cref="IdempotencyOutcome.InProgress"/> means another execution holds
+        /// the key, and a failure must not claim that.
         /// </summary>
         /// <param name="scope">Scope (endpoint id + tenant), already composed by the caller.</param>
         /// <param name="key">Caller-supplied idempotency key.</param>

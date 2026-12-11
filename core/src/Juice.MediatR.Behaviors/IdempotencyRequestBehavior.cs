@@ -86,9 +86,10 @@ namespace Juice.MediatR.Behaviors
             var scope = _scopeProvider.Resolve(typeof(TRequest).Name);           // tenant-partitioned (P2)
             var requestHash = IdempotencyFingerprint.Compute(request, _serializer); // payload conflict (P3)
             MediatorMetrics.IncrementIdentifiedCommandReceived(commandName);
+            IdempotencyResult? begin = null;
             try
             {
-                var begin = await IdempotencyBehaviorCore.BeginAsync(
+                begin = await IdempotencyBehaviorCore.BeginAsync(
                     _idempotencyService, commandName, scope, request.IdempotencyKey, requestHash, _logger, cancellationToken);
 
                 if (begin.Outcome == IdempotencyOutcome.Completed)
@@ -112,15 +113,8 @@ namespace Juice.MediatR.Behaviors
                 MediatorMetrics.IncrementIdentifiedCommandProcessed(commandName);
                 return result;
             }
-            catch (DuplicateRequestInProgressException)
-            {
-                throw; // in-flight duplicate: no record of ours to reset, just signal retry.
-            }
-            catch (IdempotencyKeyConflictException)
-            {
-                throw; // payload conflict: not applied, nothing to reset.
-            }
-            catch (Exception)
+            // A begin that threw (in progress elsewhere, a conflict, a store error) took no record: nothing to reset.
+            catch (Exception) when (begin != null)
             {
                 await _idempotencyService.TryCompleteRequestAsync(scope, request.IdempotencyKey, false, cancellationToken: cancellationToken);
                 MediatorMetrics.IncrementIdentifiedCommandFailed(commandName);
@@ -161,9 +155,10 @@ namespace Juice.MediatR.Behaviors
             var scope = _scopeProvider.Resolve(typeof(TRequest).Name);           // tenant-partitioned (P2)
             var requestHash = IdempotencyFingerprint.Compute(request, _serializer); // payload conflict (P3)
             MediatorMetrics.IncrementIdentifiedCommandReceived(commandName);
+            IdempotencyResult? begin = null;
             try
             {
-                var begin = await IdempotencyBehaviorCore.BeginAsync(
+                begin = await IdempotencyBehaviorCore.BeginAsync(
                     _idempotencyService, commandName, scope, request.IdempotencyKey, requestHash, _logger, cancellationToken);
 
                 if (begin.Outcome == IdempotencyOutcome.Completed)
@@ -178,15 +173,8 @@ namespace Juice.MediatR.Behaviors
                 MediatorMetrics.IncrementIdentifiedCommandProcessed(commandName);
                 return;
             }
-            catch (DuplicateRequestInProgressException)
-            {
-                throw; // in-flight duplicate: no record of ours to reset, just signal retry.
-            }
-            catch (IdempotencyKeyConflictException)
-            {
-                throw; // payload conflict: not applied, nothing to reset.
-            }
-            catch (Exception)
+            // A begin that threw (in progress elsewhere, a conflict, a store error) took no record: nothing to reset.
+            catch (Exception) when (begin != null)
             {
                 await _idempotencyService.TryCompleteRequestAsync(scope, request.IdempotencyKey, false, cancellationToken: cancellationToken);
                 MediatorMetrics.IncrementIdentifiedCommandFailed(commandName);

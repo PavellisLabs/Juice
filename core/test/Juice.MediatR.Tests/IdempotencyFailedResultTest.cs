@@ -74,6 +74,45 @@ namespace Juice.MediatR.Tests
 
             provider.GetRequiredService<FlakyCommandHandler.Calls>().Count.Should().Be(2);
         }
+
+        [Fact(DisplayName = "A begin that throws releases nothing: the key may be another execution's")]
+        public async Task A_failed_begin_doesnt_reset_the_keyAsync()
+        {
+            var store = new UnreachableStore();
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddMediatR(cfg =>
+            {
+                cfg.RegisterServicesFromAssemblyContaining<FlakyCommandHandler>();
+                cfg.AddIdempotencyRequestBehavior();
+            });
+            services.AddMessaging();
+            services.AddSingleton<Juice.Messaging.Idempotency.IIdempotencyService>(store);
+            services.AddSingleton<FlakyCommandHandler.Calls>();
+            using var provider = services.BuildServiceProvider();
+
+            var send = () => SendAsync(provider, Guid.NewGuid().ToString());
+
+            await send.Should().ThrowAsync<TimeoutException>();
+            store.Completions.Should().Be(0);
+            provider.GetRequiredService<FlakyCommandHandler.Calls>().Count.Should().Be(0);
+        }
+
+        private sealed class UnreachableStore : Juice.Messaging.Idempotency.IIdempotencyService
+        {
+            public int Completions;
+
+            public ValueTask<Juice.Messaging.Idempotency.IdempotencyResult> TryBeginRequestAsync(string scope, string key,
+                string? requestHash = null, CancellationToken cancellationToken = default)
+                => throw new TimeoutException("store unreachable (test)");
+
+            public ValueTask TryCompleteRequestAsync(string scope, string key, bool success, object? result = null,
+                CancellationToken cancellationToken = default)
+            {
+                Interlocked.Increment(ref Completions);
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 
     public record FlakyCommand(string IdempotencyKey) : MessageBase, IRequest<IOperationResult>, IIdempotentRequest;

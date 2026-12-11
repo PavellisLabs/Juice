@@ -8,6 +8,29 @@
   `x-attempts` header and is redelivered when the broker says so or the attempt is above 1; JetStream uses `NumDelivered`.
   The local transports never redeliver and are not tagged. `StartProcess` is unchanged.
 
+## Fixes
+
+### `Juice.EventBus.RabbitMQ`, `Juice.EventBus.NATS`, `Juice.Messaging.Idempotency.Redis`, `Juice.Messaging.Idempotency.Caching`
+- **A consumer no longer loses a message while its idempotency store is unreachable, or while another delivery holds the
+  message (data loss).** The Redis and DistributedCache stores reported a failure (no connection, a command that threw) as
+  `InProgress`, and the RabbitMQ and NATS consumers acknowledged `InProgress` like a duplicate, so no handler ran and the message
+  was gone. A genuine `InProgress` was lost the same way when its holder then failed, or had crashed: its marker outlives it for
+  `InFlightTtl` (15 minutes), and the broker's redelivery was acknowledged. Now:
+  - `TryBeginRequestAsync` of the Redis and DistributedCache stores throws on a store error, as the EF store already did.
+    `InProgress` only means that another execution holds the key.
+  - The consumers don't acknowledge `InProgress`; they handle it as a dispatch that throws: RabbitMQ retries or parks it
+    through its retry tiers and `ParkAfter` (without either, it is rejected and the queue's dead-lettering decides), NATS
+    redelivers it after 5 s. A store error reaches those same paths. The local routes already deferred `InProgress` (10.11).
+  - ⚠️ On RabbitMQ a message whose holder crashed is retried until the marker expires; give such consumers parking, or retry
+    tiers that last longer than `InFlightTtl`, so it isn't rejected first.
+  - ⚠️ With the Redis or DistributedCache store, an HTTP request whose idempotency store is unreachable now fails with the store's
+    exception (500) instead of 409 "in progress", and an `IIdempotentRequest` command throws it instead of
+    `DuplicateRequestInProgressException`.
+
+### `Juice.MediatR.Behaviors`
+- **`IdempotencyRequestBehavior` releases a key only after its own begin succeeded.** When the begin threw (an unreachable
+  store), the behavior marked the key failed, which could release a key another execution held once the store was back.
+
 # v10.17.2 - A failed command's transaction is rolled back
 
 ## Security

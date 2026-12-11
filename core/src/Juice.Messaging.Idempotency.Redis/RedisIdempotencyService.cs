@@ -194,57 +194,40 @@ namespace Juice.Messaging.Idempotency.Redis
             var resultKey = GetResultKey(scope, key);
             var hashKey = GetHashKey(scope, key);
 
-            IConnectionMultiplexer connection;
-            try
-            {
-                connection = await ConnectionProvider.GetConnectionAsync();
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error getting Redis connection to begin request {RequestId} for {CommandType}", key, scope);
-                return new IdempotencyResult(IdempotencyOutcome.InProgress);
-            }
+            // A Redis error is thrown, not reported as InProgress: nothing is known to hold the key.
+            var connection = await ConnectionProvider.GetConnectionAsync();
+            var db = connection.GetDatabase();
 
-            try
+            // SET NX is the atomic concurrency guard: exactly one caller creates the marker.
+            var created = await db.StringSetAsync(requestKey, DateTimeOffset.UtcNow.ToString("O"),
+                _options.InFlightTtl, When.NotExists);
+            if (created)
             {
-                var db = connection.GetDatabase();
-
-                // SET NX is the atomic concurrency guard: exactly one caller creates the marker.
-                var created = await db.StringSetAsync(requestKey, DateTimeOffset.UtcNow.ToString("O"),
-                    _options.InFlightTtl, When.NotExists);
-                if (created)
+                await db.StringSetAsync(stateKey, "pending", _options.InFlightTtl, When.NotExists);
+                if (!string.IsNullOrEmpty(requestHash))
                 {
-                    await db.StringSetAsync(stateKey, "pending", _options.InFlightTtl, When.NotExists);
-                    if (!string.IsNullOrEmpty(requestHash))
-                    {
-                        await db.StringSetAsync(hashKey, requestHash, _options.InFlightTtl, When.NotExists);
-                    }
-                    return new IdempotencyResult(IdempotencyOutcome.Created);
+                    await db.StringSetAsync(hashKey, requestHash, _options.InFlightTtl, When.NotExists);
                 }
-
-                // Same key, materially different payload → conflict (FR-005).
-                var storedHash = await db.StringGetAsync(hashKey);
-                if (!storedHash.IsNullOrEmpty && !string.IsNullOrEmpty(requestHash)
-                    && !string.Equals(storedHash.ToString(), requestHash, StringComparison.Ordinal))
-                {
-                    return new IdempotencyResult(IdempotencyOutcome.Conflict);
-                }
-
-                var state = await db.StringGetAsync(stateKey);
-                if (state == "completed")
-                {
-                    var stored = await db.StringGetAsync(resultKey);
-                    return new IdempotencyResult(IdempotencyOutcome.Completed,
-                        stored.IsNullOrEmpty ? null : stored.ToString());
-                }
-
-                return new IdempotencyResult(IdempotencyOutcome.InProgress);
+                return new IdempotencyResult(IdempotencyOutcome.Created);
             }
-            catch (Exception ex)
+
+            // Same key, materially different payload → conflict (FR-005).
+            var storedHash = await db.StringGetAsync(hashKey);
+            if (!storedHash.IsNullOrEmpty && !string.IsNullOrEmpty(requestHash)
+                && !string.Equals(storedHash.ToString(), requestHash, StringComparison.Ordinal))
             {
-                _logger.LogError(ex, "Error beginning request {RequestId} for {CommandType}", key, scope);
-                return new IdempotencyResult(IdempotencyOutcome.InProgress);
+                return new IdempotencyResult(IdempotencyOutcome.Conflict);
             }
+
+            var state = await db.StringGetAsync(stateKey);
+            if (state == "completed")
+            {
+                var stored = await db.StringGetAsync(resultKey);
+                return new IdempotencyResult(IdempotencyOutcome.Completed,
+                    stored.IsNullOrEmpty ? null : stored.ToString());
+            }
+
+            return new IdempotencyResult(IdempotencyOutcome.InProgress);
         }
 
     }

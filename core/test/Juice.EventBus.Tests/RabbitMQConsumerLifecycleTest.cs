@@ -10,7 +10,10 @@ using Juice.EventBus.RabbitMQ.Consuming;
 using Juice.EventBus.RabbitMQ.HealthChecks;
 using Juice.Extensions.DependencyInjection;
 using Juice.Messaging;
+using Juice.Messaging.Idempotency;
 using Juice.XUnit;
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -368,12 +371,81 @@ namespace Juice.EventBus.Tests
             h.Probe.Release();
         }
 
+        [IgnoreOnCIFact(DisplayName = "A message isn't lost while the idempotency store is unreachable: it comes back until the store does")]
+        public async Task An_unreachable_idempotency_store_doesnt_lose_the_messageAsync()
+        {
+            var cache = new SwitchableCache { Down = true };
+            await using var h = await StartAsync(_ => { }, brokerRetries: true, cache: cache);
+            var evt = new LogEvent { Facility = "kernel", Serverty = LogLevel.Information };
+
+            await h.PublishAsync(evt);
+
+            await Waiter.WaitAsync(() => cache.Failures >= 3, TimeSpan.FromSeconds(10));
+            cache.Failures.Should().BeGreaterThanOrEqualTo(3, "each attempt is rejected and the broker brings the message back");
+            h.Probe.Calls(evt.MessageId).Should().Be(0);
+
+            cache.Down = false;
+            await Waiter.WaitAsync(() => h.Probe.Calls(evt.MessageId) == 1, TimeSpan.FromSeconds(10));
+            h.Probe.Calls(evt.MessageId).Should().Be(1);
+        }
+
+        [IgnoreOnCIFact(DisplayName = "A message another delivery holds isn't acknowledged: it comes back, and runs if the holder fails")]
+        public async Task A_message_held_elsewhere_comes_backAsync()
+        {
+            await using var h = await StartAsync(_ => { }, brokerRetries: true);
+            var evt = new LogEvent { Facility = "kernel", Serverty = LogLevel.Information };
+            using var holder = h.Services.CreateScope();
+            var idempotency = holder.ServiceProvider.GetRequiredService<IIdempotencyService>();
+            var key = $"{Key}:{evt.MessageId}";
+            (await idempotency.TryBeginRequestAsync(RoutingKey, key)).Outcome.Should().Be(IdempotencyOutcome.Created);
+
+            await h.PublishAsync(evt);
+            await Task.Delay(1000);
+            h.Probe.Calls(evt.MessageId).Should().Be(0, "another delivery holds it");
+
+            // the holder failed (or crashed and its marker expired)
+            await idempotency.TryCompleteRequestAsync(RoutingKey, key, false);
+            await Waiter.WaitAsync(() => h.Probe.Calls(evt.MessageId) == 1, TimeSpan.FromSeconds(10));
+            h.Probe.Calls(evt.MessageId).Should().Be(1, "the copy that found it held was not acknowledged");
+        }
+
+        /// <summary>An in-memory cache that throws, as an unreachable Redis does, while <see cref="Down"/>.</summary>
+        private sealed class SwitchableCache : IDistributedCache
+        {
+            private readonly MemoryDistributedCache _cache = new(Microsoft.Extensions.Options.Options.Create(new MemoryDistributedCacheOptions()));
+            private int _failures;
+            public volatile bool Down;
+            public int Failures => _failures;
+
+            private IDistributedCache Cache
+            {
+                get
+                {
+                    if (!Down)
+                    {
+                        return _cache;
+                    }
+                    Interlocked.Increment(ref _failures);
+                    throw new TimeoutException("cache unreachable (test)");
+                }
+            }
+            public byte[]? Get(string key) => Cache.Get(key);
+            public Task<byte[]?> GetAsync(string key, CancellationToken token = default) => Cache.GetAsync(key, token);
+            public void Set(string key, byte[] value, DistributedCacheEntryOptions options) => Cache.Set(key, value, options);
+            public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default)
+                => Cache.SetAsync(key, value, options, token);
+            public void Refresh(string key) => Cache.Refresh(key);
+            public Task RefreshAsync(string key, CancellationToken token = default) => Cache.RefreshAsync(key, token);
+            public void Remove(string key) => Cache.Remove(key);
+            public Task RemoveAsync(string key, CancellationToken token = default) => Cache.RemoveAsync(key, token);
+        }
+
         #endregion
 
         #region Harness
 
         private async Task<Harness> StartAsync(Action<RabbitMQConsumerBuilder> configure, bool brokerRetries = false, bool declare = true, bool waitForConsumer = true,
-            bool health = false)
+            bool health = false, IDistributedCache? cache = null)
         {
             var resolver = new DependencyResolver { CurrentDirectory = AppContext.BaseDirectory };
             IConfigurationSection? connection = null;
@@ -384,6 +456,10 @@ namespace Juice.EventBus.Tests
                 services.AddSingleton(_output);
                 services.AddLogging(builder => builder.ClearProviders().AddTestOutputLogger().AddConfiguration(configuration.GetSection("Logging")));
                 services.AddDistributedMemoryCache();
+                if (cache != null)
+                {
+                    services.AddSingleton(cache);
+                }
                 services.AddMessaging().AddIdempotencyDistributedCache();
                 services.AddSingleton<LifecycleProbe>();
                 services.AddEventBus().AddRabbitMQ(cfg => cfg
@@ -446,6 +522,7 @@ namespace Juice.EventBus.Tests
             private bool _stopped;
 
             public IChannel Admin => channel;
+            public IServiceProvider Services => provider;
             public LifecycleProbe Probe => provider.GetRequiredService<LifecycleProbe>();
             public RabbitMQConsumerStatus Status => provider.GetRequiredKeyedService<RabbitMQConsumerStatus>(test.Key);
 

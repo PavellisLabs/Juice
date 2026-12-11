@@ -9,8 +9,9 @@ namespace Juice.Messaging.Integrations
         /// <summary>Another dispatch of this message has already completed.</summary>
         Duplicated,
         /// <summary>
-        /// Another dispatch of this message holds its idempotency guard, and may yet fail. Also reported when the idempotency
-        /// store can't be reached, because then nothing is known. The handlers didn't run.
+        /// Another dispatch of this message holds its idempotency guard, and may yet fail (or has crashed, until its guard
+        /// expires). The handlers didn't run, and the message isn't handled: consumers deliver it again later. An idempotency
+        /// store that can't be reached throws from the dispatch instead.
         /// </summary>
         InProgress
     }

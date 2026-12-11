@@ -476,7 +476,8 @@ namespace Juice.EventBus.RabbitMQ.Consuming
                 {
                     return;
                 }
-                if (result == EventDispatchResult.Success || result == EventDispatchResult.Duplicated || result == EventDispatchResult.InProgress)
+                // InProgress isn't acknowledged: the delivery holding it can still fail, or has crashed. Retried as a dispatch that throws is.
+                if (result == EventDispatchResult.Success || result == EventDispatchResult.Duplicated)
                 {
                     await channel.BasicAckAsync(eventArgs.DeliveryTag, multiple: false);
                     return;
